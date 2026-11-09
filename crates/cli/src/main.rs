@@ -1,7 +1,7 @@
 mod mcp;
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
-use ssh_manager_core::{importer, transfer::TransferMode, trust, *};
+use ssh_manager_core::{importer, tailscale, transfer::TransferMode, trust, *};
 use std::{
     io::{self, IsTerminal, Read, Write},
     path::PathBuf,
@@ -304,11 +304,11 @@ enum HostCommand {
     },
     #[command(about = "删除主机，保留历史记录")]
     Remove { host: String },
-    #[command(about = "预览或导入 OpenSSH 配置")]
+    #[command(about = "预览或导入 OpenSSH 配置或 Tailscale 网络中的设备")]
     Import {
-        #[arg(long,default_value="openssh",value_parser=["openssh"])]
+        #[arg(long,default_value="openssh",value_parser=["openssh","tailscale"])]
         from: String,
-        #[arg(long)]
+        #[arg(long, help = "OpenSSH 配置文件，默认 ~/.ssh/config")]
         file: Option<PathBuf>,
         #[arg(long, value_delimiter = ',', help = "只选择这些别名及其跳板依赖")]
         select: Vec<String>,
@@ -575,15 +575,24 @@ fn dispatch(cli: &Cli, cancel: Arc<AtomicBool>) -> Result<Value> {
                 Ok(json!({"removed":h.name,"id":h.id,"credentials_pending_cleanup":cleanup}))
             }
             HostCommand::Import {
+                from,
                 file,
                 select,
                 apply,
-                ..
             } => {
-                let file = file
-                    .clone()
-                    .unwrap_or(importer::home()?.join(".ssh/config"));
-                let plan = importer::preview(&absolute(&file)?, select)?;
+                let plan = if from == "tailscale" {
+                    error::require(
+                        file.is_none(),
+                        "invalid_arguments",
+                        "--file 只用于导入 OpenSSH 配置",
+                    )?;
+                    tailscale::preview(select)?
+                } else {
+                    let file = file
+                        .clone()
+                        .unwrap_or(importer::home()?.join(".ssh/config"));
+                    importer::preview(&absolute(&file)?, select)?
+                };
                 if *apply {
                     let n = importer::apply(&store, plan)?;
                     Ok(json!({"imported":n}))

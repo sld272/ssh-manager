@@ -23,20 +23,27 @@ function dependents(plan, host) {
   return plan.hosts.filter((x) => x.connections[0].jumps.includes(host.default_connection)).map((x) => x.name);
 }
 
-function sourceCard(title, iconName, line, checked, disabled) {
-  return h('button', { type: 'button', class: 'source', role: 'radio', 'aria-checked': String(checked), disabled },
+function sourceCard(imp, actions, source, title, iconName, found) {
+  const s = imp.sources[source];
+  const line = s.preview ? found(s.preview.plan.hosts.length) : s.error ? t('无法读取') : t('读取中…');
+  return h('button', {
+    type: 'button', class: 'source', role: 'radio', 'aria-checked': String(imp.source === source),
+    onclick: () => actions.selectImportSource(source),
+  },
     h('span', { class: 'source-title' }, icon(iconName, 15), title),
     h('span', { class: 'small', style: 'color: var(--text2)' }, line));
 }
 
 export function importView(state, actions) {
   const imp = state.import;
-  const plan = imp.preview?.plan;
-  const existing = new Set(imp.preview?.existing ?? []);
+  const cur = imp.sources[imp.source];
+  const tailscale = imp.source === 'tailscale';
+  const plan = cur.preview?.plan;
+  const existing = new Set(cur.preview?.existing ?? []);
   const importable = plan ? plan.hosts.filter((x) => !existing.has(x.name)) : [];
-  const total = plan ? closure(plan, imp.selected) : new Set();
+  const total = plan ? closure(plan, cur.selected) : new Set();
   const conflicts = [...total].filter((name) => existing.has(name));
-  const allChecked = importable.length > 0 && importable.every((x) => imp.selected.has(x.name));
+  const allChecked = importable.length > 0 && importable.every((x) => cur.selected.has(x.name));
   const list = (names) => names.join(language() === 'en' ? ', ' : '、');
 
   const pathInput = h('input', { class: 'input mono', value: imp.path, placeholder: '~/.ssh/config', 'aria-label': t('配置文件路径') });
@@ -61,30 +68,39 @@ export function importView(state, actions) {
     }
     return h('label', { class: 'preview-row' },
       h('input', {
-        type: 'checkbox', class: 'check', checked: imp.selected.has(host.name),
-        onchange: (e) => { e.target.checked ? imp.selected.add(host.name) : imp.selected.delete(host.name); actions.render(); },
+        type: 'checkbox', class: 'check', checked: cur.selected.has(host.name),
+        onchange: (e) => { e.target.checked ? cur.selected.add(host.name) : cur.selected.delete(host.name); actions.render(); },
       }), body, pill);
   });
 
   const note = conflicts.length
     ? t('跳板 {names} 已在主机库中，暂时无法一起导入。请先取消依赖它的主机。', { names: list(conflicts) })
-    : total.size > imp.selected.size
-      ? t('会一同导入 {n} 台跳板机。', { n: total.size - imp.selected.size })
-      : t('连接过的服务器会沿用 known_hosts 里的身份记录。');
+    : total.size > cur.selected.size
+      ? t('会一同导入 {n} 台跳板机。', { n: total.size - cur.selected.size })
+      : !tailscale
+        ? t('连接过的服务器会沿用 known_hosts 里的身份记录。')
+        // Only devices running Tailscale SSH import with agent login.
+        : plan?.hosts.some((x) => x.connections[0].authentication.kind === 'agent')
+          ? t('开启了 Tailscale SSH 的设备会沿用 Tailscale 提供的身份记录，无需密码或密钥。')
+          : '';
 
   return screen({
     title: t('导入主机'),
     body: h('div', { class: 'main-body' }, h('div', { class: 'page' },
-      h('p', { class: 'lead small' }, t('从已有配置里挑选主机。原文件不会被修改，导入后以 ssh-manager 中的配置为准。')),
+      h('p', { class: 'lead small' }, tailscale
+        ? t('从 Tailscale 网络里挑选设备。导入后以 ssh-manager 中的配置为准。')
+        : t('从已有配置里挑选主机。原文件不会被修改，导入后以 ssh-manager 中的配置为准。')),
       h('div', { class: 'sources', role: 'radiogroup', 'aria-label': t('导入来源') },
-        sourceCard(t('SSH 配置'), 'file', plan ? t('找到 {n} 台主机', { n: plan.hosts.length }) : t('读取中…'), true, false),
-        sourceCard('Tailscale', 'network', t('即将支持'), false, true),
-        sourceCard(t('备份文件'), 'folder', t('即将支持'), false, true)),
-      h('form', {
-        class: 'import-path', onsubmit: (e) => { e.preventDefault(); imp.path = pathInput.value.trim(); actions.loadImport(); },
-      }, pathInput, h('button', { type: 'submit', class: 'btn' }, icon('refresh', 14), t('重新读取'))),
+        sourceCard(imp, actions, 'openssh', t('SSH 配置'), 'file', (n) => t('找到 {n} 台主机', { n })),
+        sourceCard(imp, actions, 'tailscale', 'Tailscale', 'network', (n) => t('找到 {n} 台设备', { n }))),
+      tailscale
+        ? h('div', { class: 'row' },
+          h('button', { type: 'button', class: 'btn', onclick: () => actions.loadImport('tailscale') }, icon('refresh', 14), t('重新读取')))
+        : h('form', {
+          class: 'import-path', onsubmit: (e) => { e.preventDefault(); imp.path = pathInput.value.trim(); actions.loadImport('openssh'); },
+        }, pathInput, h('button', { type: 'submit', class: 'btn' }, icon('refresh', 14), t('重新读取'))),
 
-      imp.error && h('div', { class: 'banner err' }, icon('alert', 16), h('div', { class: 'grow' }, imp.error)),
+      cur.error && h('div', { class: 'banner err' }, icon('alert', 16), h('div', { class: 'grow' }, cur.error)),
       plan?.warnings.length > 0 && h('div', { class: 'banner' }, icon('alert', 16),
         h('div', { class: 'grow' }, h('strong', null, t('部分内容未能读取')), h('ul', null, plan.warnings.map((w) => h('li', { class: 'small' }, w))))),
 
@@ -94,10 +110,10 @@ export function importView(state, actions) {
             h('label', { class: 'row', style: 'font-weight: 600' },
               h('input', {
                 type: 'checkbox', class: 'check', checked: allChecked, disabled: importable.length === 0,
-                onchange: (e) => { importable.forEach((x) => (e.target.checked ? imp.selected.add(x.name) : imp.selected.delete(x.name))); actions.render(); },
+                onchange: (e) => { importable.forEach((x) => (e.target.checked ? cur.selected.add(x.name) : cur.selected.delete(x.name))); actions.render(); },
               }), t('全选')),
-            h('span', { class: 'small muted', style: 'margin-left: auto' }, t('已选 {n} / {m}', { n: imp.selected.size, m: importable.length }))),
-          plan.hosts.length ? rows : h('p', { class: 'list-empty' }, t('这个文件里没有可导入的主机。'))),
+            h('span', { class: 'small muted', style: 'margin-left: auto' }, t('已选 {n} / {m}', { n: cur.selected.size, m: importable.length }))),
+          plan.hosts.length ? rows : h('p', { class: 'list-empty' }, tailscale ? t('Tailscale 网络里没有可导入的设备。') : t('这个文件里没有可导入的主机。'))),
         (plan.ignored.length > 0 || plan.skipped.length > 0) && h('aside', { class: 'aside', 'aria-label': t('未导入的配置') },
           plan.ignored.length > 0 && h('details', { class: 'card' },
             h('summary', null, t('已忽略 {n} 个选项', { n: plan.ignored.length })),

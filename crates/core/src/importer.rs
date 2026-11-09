@@ -28,6 +28,8 @@ pub struct KnownHosts {
     /// The name OpenSSH files the key under.
     pub name: String,
     pub files: Vec<PathBuf>,
+    /// Host keys the source vouches for itself, as "algorithm base64" lines; used instead of `files`.
+    pub keys: Vec<String>,
 }
 struct SkippedMatch {
     location: String,
@@ -513,6 +515,7 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
                 _ => trust::known_hosts_name(c),
             },
             files: known_hosts_files(&value("userknownhostsfile"))?,
+            keys: vec![],
         });
         h.source = Some(ImportSource {
             path: plan.source.clone(),
@@ -547,7 +550,7 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
 }
 /// `ssh -G` prints UserKnownHostsFile unquoted, so "~/My Keys/known_hosts ~/.ssh/known_hosts" reads as
 /// three words; words are joined until they name an existing file. Files that do not exist hold no keys either.
-fn known_hosts_files(value: &str) -> Result<Vec<PathBuf>> {
+pub(crate) fn known_hosts_files(value: &str) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
     let mut current = String::new();
     for word in value.split(' ') {
@@ -578,7 +581,11 @@ pub fn apply(store: &Store, plan: ImportPlan) -> Result<usize> {
     })?;
     for (id, known) in connections {
         // A known_hosts line with a truncated key fails to parse; that host is then trusted on its first connection.
-        let _ = trust::adopt(store, id, &known.name, &known.files);
+        let _ = if known.keys.is_empty() {
+            trust::adopt(store, id, &known.name, &known.files)
+        } else {
+            trust::adopt_keys(store, id, &known.keys)
+        };
     }
     Ok(count)
 }

@@ -6,7 +6,7 @@
 
 ssh-manager 把服务器、登录方式、凭据和项目说明集中管理。agent 可以自己找到要操作的机器并执行命令，你不用再往对话里贴 IP、端口、账号或密码。它调用系统自带的 OpenSSH，服务器上不需要安装任何东西。
 
-- **自己的主机库**：从 `~/.ssh/config` 导入或手动添加。导入后以 ssh-manager 的主机库为准，不会改动你的 SSH 配置文件。
+- **自己的主机库**：从 `~/.ssh/config` 或 Tailscale 网络导入，也可以手动添加。导入后以 ssh-manager 的主机库为准，不会改动你的 SSH 配置文件。
 - **凭据留在本机**：密码和密钥密码存在系统钥匙串里。agent 可以使用已保存的登录方式，但看不到密码本身。
 - **独立的主机信任**：ssh-manager 使用自己的 known_hosts。导入的主机沿用 `~/.ssh/known_hosts` 里的记录，新服务器在首次连接时记录身份，之后身份变化会停止连接。
 - **为 agent 设计**：所有命令都有 JSON 输出，另有本地 MCP 服务提供同样的能力。结果会明确区分成功、失败和结果未知。
@@ -29,6 +29,7 @@ ssh-manager doctor
 # 预览 ~/.ssh/config 里的主机，再导入需要的
 ssh-manager host import
 ssh-manager host import --select web --apply
+ssh-manager host import --from tailscale                   # tailnet 中的设备
 
 # 或者手动添加
 ssh-manager host add web --address example.com --user deploy --key ~/.ssh/id_ed25519
@@ -57,13 +58,15 @@ ssh-manager context project web blog --path /srv/blog --description 'Docker Comp
 ssh-manager exec web --project blog -- 'docker compose ps'
 ```
 
+从 Tailscale 导入的设备使用 MagicDNS 名称（未开启 MagicDNS 时使用 Tailscale IP）、22 端口和本机用户名。开启了 Tailscale SSH 的设备会带上 Tailscale 提供的主机公钥，由 tailnet 验证登录；其余设备使用密码登录。手机和电视设备不会列出。
+
 导入预览会列出哪些选项已导入、哪些因为无关被忽略（比如 `UseKeychain`）、哪些需要你处理。`Match` 条件块不会被执行。有待处理问题的主机不能直接使用，处理完后用 `host edit NAME --clear-issues` 确认。
 
 任何命令加上 `--json` 都会输出结构化结果。其他功能见 `ssh-manager --help`，包括同一主机配置多个登录方式、跳板机、指定 agent 套接字（1Password、Secretive）、`history` 和 `export`/`restore`。
 
 ## 桌面端
 
-基于 Tauri 的桌面应用，与 CLI、MCP 共用同一个主机库。可以查看主机的实时在线状态（窗口打开时每隔几分钟做一次不登录的探测）、连接路径、信任与登录状态，以及可按调用方和主机筛选的操作记录；也可以从 `~/.ssh/config` 导入、修改主机地址、用户和登录方式、保存密码、在终端中打开主机（终端、Ghostty 或 iTerm）。设置中可以切换语言、外观、默认终端，以及复制接入 agent 的提示词。
+基于 Tauri 的桌面应用，与 CLI、MCP 共用同一个主机库。可以查看主机的实时在线状态（窗口打开时每隔几分钟做一次不登录的探测）、连接路径、信任与登录状态，以及可按调用方和主机筛选的操作记录；也可以从 `~/.ssh/config` 或 Tailscale 导入、修改主机地址、用户和登录方式、保存密码、在终端中打开主机（终端、Ghostty 或 iTerm）。设置中可以切换语言、外观、默认终端，以及复制接入 agent 的提示词。
 
 `scripts/install.sh` 会和 CLI 一起构建桌面端，安装为 `~/Applications/ssh-manager.app`，保证两者版本一致；设置 `SSH_MANAGER_APP_DIR` 可以换一个安装位置。开发时可以用 `cargo run --release -p ssh-manager-desktop` 直接从源码运行，它会使用已安装的凭据组件。
 

@@ -6,7 +6,7 @@ A personal SSH workbench for you and your AI agents.
 
 ssh-manager keeps your servers, logins, credentials and project notes in one place, so an agent can find the right machine and run commands on it without you pasting IPs, ports, usernames or passwords into the chat. It drives the system OpenSSH client; nothing needs to be installed on the servers.
 
-- **Your own host catalog.** Import hosts from `~/.ssh/config` or add them by hand. After import, ssh-manager uses its own catalog and never edits your SSH files.
+- **Your own host catalog.** Import hosts from `~/.ssh/config` or your Tailscale network, or add them by hand. After import, ssh-manager uses its own catalog and never edits your SSH files.
 - **Credentials stay local.** Passwords and key passphrases live in the system keychain. Agents use saved logins but never see the secrets.
 - **Separate host trust.** ssh-manager keeps its own known_hosts. Imported hosts bring their records from `~/.ssh/known_hosts`, a new server is recorded on its first connection, and connections stop if a server's identity changes.
 - **Built for agents.** Every command has JSON output, and a local MCP server exposes the same features. Results report clearly whether a command succeeded, failed, or has an unknown outcome.
@@ -29,6 +29,7 @@ ssh-manager doctor
 # Preview hosts from ~/.ssh/config, then import the ones you want
 ssh-manager host import
 ssh-manager host import --select web --apply
+ssh-manager host import --from tailscale                   # devices in your tailnet
 
 # Or add one by hand
 ssh-manager host add web --address example.com --user deploy --key ~/.ssh/id_ed25519
@@ -57,13 +58,15 @@ ssh-manager context project web blog --path /srv/blog --description 'Docker Comp
 ssh-manager exec web --project blog -- 'docker compose ps'
 ```
 
+Tailscale devices are imported with their MagicDNS name (or Tailscale IP when MagicDNS is off), port 22 and your local user name. Devices running Tailscale SSH bring the host keys Tailscale publishes for them and log in through the tailnet; other devices log in with a password. Phones and TVs are left out.
+
 The import preview shows which options were imported, which were ignored as irrelevant (such as `UseKeychain`), and which need your attention. `Match` blocks are never executed. Hosts with open issues won't run until you fix them and confirm with `host edit NAME --clear-issues`.
 
 Add `--json` to any command for structured output. See `ssh-manager --help` for everything else, including multiple logins per host, jump hosts, custom agent sockets (1Password, Secretive), `history` and `export`/`restore`.
 
 ## Desktop app
 
-A Tauri desktop app shares the same catalog as the CLI and MCP server. It shows your hosts with live reachability (a login-free probe every few minutes while the window is open), connection paths, trust and login status, plus an operation history you can filter by caller and host. You can import from `~/.ssh/config`, edit a host's address, user and login method, save passwords, open a host in your terminal (Terminal, Ghostty or iTerm). Settings cover language, appearance, the default terminal and the agent setup prompt.
+A Tauri desktop app shares the same catalog as the CLI and MCP server. It shows your hosts with live reachability (a login-free probe every few minutes while the window is open), connection paths, trust and login status, plus an operation history you can filter by caller and host. You can import from `~/.ssh/config` or Tailscale, edit a host's address, user and login method, save passwords, open a host in your terminal (Terminal, Ghostty or iTerm). Settings cover language, appearance, the default terminal and the agent setup prompt.
 
 `scripts/install.sh` builds the app together with the CLI and installs it as `~/Applications/ssh-manager.app`, so the two always match. Set `SSH_MANAGER_APP_DIR` to install it elsewhere. During development, `cargo run --release -p ssh-manager-desktop` runs it straight from the source tree and uses the installed credentials helper.
 

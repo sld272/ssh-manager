@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use ssh_manager_core::{
     credentials::{self, SecretPurpose},
     importer::{self, ImportPlan},
+    tailscale,
     trust::{self, HostKey},
     *,
 };
@@ -282,11 +283,16 @@ pub async fn host_remove(host: String) -> Result<Vec<String>> {
     .await
 }
 
-fn import_source(path: Option<String>) -> Result<PathBuf> {
-    match path.as_deref().map(str::trim) {
-        Some(p) if !p.is_empty() => importer::expand_home(p),
-        _ => Ok(importer::home()?.join(".ssh/config")),
+/// The plan for `source`: "tailscale", or "openssh" read from `path` (~/.ssh/config when empty).
+fn import_plan(source: &str, path: Option<String>, names: &[String]) -> Result<ImportPlan> {
+    if source == "tailscale" {
+        return tailscale::preview(names);
     }
+    let file = match path.as_deref().map(str::trim) {
+        Some(p) if !p.is_empty() => importer::expand_home(p)?,
+        _ => importer::home()?.join(".ssh/config"),
+    };
+    importer::preview(&file, names)
 }
 #[derive(Serialize)]
 pub struct ImportPreview {
@@ -295,9 +301,9 @@ pub struct ImportPreview {
 }
 
 #[tauri::command]
-pub async fn import_preview(path: Option<String>) -> Result<ImportPreview> {
+pub async fn import_preview(source: String, path: Option<String>) -> Result<ImportPreview> {
     blocking(move || {
-        let plan = importer::preview(&import_source(path)?, &[])?;
+        let plan = import_plan(&source, path, &[])?;
         // A host imported earlier counts as present even after it was renamed.
         let catalog = store()?.list()?;
         let existing = plan
@@ -320,10 +326,14 @@ pub async fn import_preview(path: Option<String>) -> Result<ImportPreview> {
 }
 
 #[tauri::command]
-pub async fn import_apply(path: Option<String>, names: Vec<String>) -> Result<usize> {
+pub async fn import_apply(
+    source: String,
+    path: Option<String>,
+    names: Vec<String>,
+) -> Result<usize> {
     blocking(move || {
         error::require(!names.is_empty(), "nothing_selected", "请至少选择一台主机")?;
-        let plan = importer::preview(&import_source(path)?, &names)?;
+        let plan = import_plan(&source, path, &names)?;
         importer::apply(&store()?, plan)
     })
     .await

@@ -9,6 +9,7 @@ pub mod process;
 pub mod reach;
 pub mod ssh;
 pub mod store;
+pub mod tailscale;
 pub mod transfer;
 pub mod trust;
 pub use credentials::{CredentialStore, SystemCredentials};

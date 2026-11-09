@@ -517,3 +517,54 @@ fn reachability_probe_wants_an_ssh_server() {
         .port();
     assert!(!reach::probe("127.0.0.1", closed, timeout));
 }
+#[test]
+fn tailscale_devices_import_with_the_keys_tailscale_publishes() {
+    let key = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    let status = |magic_dns: bool| {
+        serde_json::json!({
+            "BackendState": "Running",
+            "CurrentTailnet": {"Name": "me.github", "MagicDNSSuffix": "tail1.ts.net", "MagicDNSEnabled": magic_dns},
+            "Peer": {
+                "nodekey:a": {"ID": "a", "HostName": "Build Box", "DNSName": "build.tail1.ts.net.", "OS": "linux",
+                    "TailscaleIPs": ["fd7a:115c:a1e0::1", "100.64.0.1"], "sshHostKeys": [format!("ssh-ed25519 {key} root@build")]},
+                "nodekey:b": {"ID": "b", "HostName": "Desk", "DNSName": "desk.tail1.ts.net.", "OS": "windows",
+                    "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"], "sshHostKeys": null},
+                "nodekey:c": {"ID": "c", "HostName": "Phone", "DNSName": "phone.tail1.ts.net.", "OS": "iOS",
+                    "TailscaleIPs": ["100.64.0.3"]}
+            }
+        })
+        .to_string()
+    };
+    let plan = tailscale::plan(&status(true), "me", &[]).unwrap();
+    assert_eq!(plan.source, "tailscale:me.github");
+    let names: Vec<_> = plan.hosts.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(names, ["build", "desk"]);
+    let build = &plan.hosts[0].connections[0];
+    assert_eq!(
+        (build.address.as_str(), build.user.as_str(), build.port),
+        ("build.tail1.ts.net", "me", 22)
+    );
+    assert_eq!(build.authentication, Authentication::Agent);
+    assert!(matches!(
+        plan.hosts[1].connections[0].authentication,
+        Authentication::Password { .. }
+    ));
+
+    let plain = tailscale::plan(&status(false), "me", &["build".into()]).unwrap();
+    assert_eq!(plain.hosts.len(), 1);
+    assert_eq!(plain.hosts[0].connections[0].address, "100.64.0.1");
+
+    let logged_out = r#"{"BackendState":"NeedsLogin","CurrentTailnet":null,"Peer":null}"#;
+    assert_eq!(
+        tailscale::plan(logged_out, "me", &[]).unwrap_err().code,
+        "tailscale_logged_out"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path().join("data")).unwrap();
+    importer::apply(&store, plain).unwrap();
+    let host = store.host("build").unwrap();
+    let keys = trust::list(&store, host.default_connection).unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].key, key);
+}

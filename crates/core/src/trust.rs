@@ -31,19 +31,23 @@ fn parse_keys(text: &str) -> Result<Vec<HostKey>> {
             "unsupported_trust_record",
             "此记录不是普通主机公钥，不能直接导入",
         )?;
-        let bytes = STANDARD
-            .decode(p[2])
-            .map_err(|_| Error::new("invalid_host_key", "主机公钥格式无效"))?;
-        let fingerprint = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&bytes)));
-        if !keys.iter().any(|k: &HostKey| k.key == p[2]) {
-            keys.push(HostKey {
-                algorithm: p[1].into(),
-                key: p[2].into(),
-                fingerprint,
-            });
-        }
+        push_key(&mut keys, p[1], p[2])?;
     }
     Ok(keys)
+}
+fn push_key(keys: &mut Vec<HostKey>, algorithm: &str, key: &str) -> Result<()> {
+    let bytes = STANDARD
+        .decode(key)
+        .map_err(|_| Error::new("invalid_host_key", "主机公钥格式无效"))?;
+    let fingerprint = format!("SHA256:{}", STANDARD_NO_PAD.encode(Sha256::digest(&bytes)));
+    if !keys.iter().any(|k| k.key == key) {
+        keys.push(HostKey {
+            algorithm: algorithm.into(),
+            key: key.into(),
+            fingerprint,
+        });
+    }
+    Ok(())
 }
 pub fn scan(store: &Store, host: &str, connection: Option<&str>) -> Result<Vec<HostKey>> {
     let h = store.host(host)?;
@@ -132,6 +136,17 @@ pub fn adopt(
     if !keys.is_empty() {
         save(store, id, &keys, false)?;
     }
+    Ok(keys.len())
+}
+/// Saves keys given as "algorithm base64 [comment]" lines, such as the ones Tailscale publishes for a device.
+pub fn adopt_keys(store: &Store, id: uuid::Uuid, lines: &[String]) -> Result<usize> {
+    let mut keys = vec![];
+    for line in lines {
+        let p: Vec<_> = line.split_whitespace().collect();
+        error::require(p.len() >= 2, "invalid_host_key", "主机公钥格式无效")?;
+        push_key(&mut keys, p[0], p[1])?;
+    }
+    save(store, id, &keys, false)?;
     Ok(keys.len())
 }
 /// Drops a connection's saved keys; its next connection trusts whatever key the server presents.

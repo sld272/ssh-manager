@@ -225,9 +225,9 @@ export function emptyHostsView(actions) {
     body: h('div', { class: 'main-body' }, h('div', { class: 'empty', style: 'margin-top: 48px' },
       h('div', { class: 'empty-icon' }, icon('server', 20)),
       h('div', { class: 'empty-title' }, t('还没有主机')),
-      h('p', null, t('从已有的 SSH 配置导入，或者手动添加一台。')),
+      h('p', null, t('从 SSH 配置或 Tailscale 导入，或者手动添加一台。')),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'btn', onclick: () => actions.add() }, t('手动添加')),
-        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => actions.navigate('import') }, icon('import', 14), t('从 SSH 配置导入'))))),
+        h('button', { type: 'button', class: 'btn btn-primary', onclick: () => actions.navigate('import') }, icon('import', 14), t('导入主机'))))),
   });
 }

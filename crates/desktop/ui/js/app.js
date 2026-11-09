@@ -22,7 +22,13 @@ const state = {
   running: new Map(),
   history: [],
   activity: { filter: 'all', caller: null, host: null },
-  import: { path: '', preview: null, selected: new Set(), error: null, applying: false },
+  // Each source keeps its own preview and selection, so switching between them loses nothing.
+  import: {
+    source: 'openssh',
+    path: '',
+    sources: Object.fromEntries(['openssh', 'tailscale'].map((s) => [s, { preview: null, selected: new Set(), error: null }])),
+    applying: false,
+  },
   // Background reachability per host: { reachable, via_jump, at, failures }.
   reach: {},
 };
@@ -113,7 +119,9 @@ const actions = {
     render();
     if (view === 'activity') { await loadHistory(); render(); }
     if (view === 'settings') { await loadSettings(); render(); }
-    if (view === 'import' && !state.import.preview) actions.loadImport();
+    if (view === 'import') {
+      for (const [source, s] of Object.entries(state.import.sources)) if (!s.preview) actions.loadImport(source);
+    }
     if (view === 'hosts') refresh();
   },
   select(id) { state.selected = id; render(); },
@@ -187,32 +195,39 @@ const actions = {
     }
     refresh();
   },
-  async loadImport() {
+  selectImportSource(source) {
+    state.import.source = source;
+    render();
+  },
+  async loadImport(source) {
     const imp = state.import;
-    imp.error = null;
-    imp.preview = null;
+    const s = imp.sources[source];
+    s.error = null;
+    s.preview = null;
     render();
     try {
-      imp.preview = await api.importPreview(imp.path || null);
-      const existing = new Set(imp.preview.existing);
-      imp.selected = new Set(imp.preview.plan.hosts.map((x) => x.name).filter((name) => !existing.has(name)));
+      s.preview = await api.importPreview(source, source === 'openssh' ? imp.path || null : null);
+      const existing = new Set(s.preview.existing);
+      s.selected = new Set(s.preview.plan.hosts.map((x) => x.name).filter((name) => !existing.has(name)));
     } catch (e) {
-      imp.error = message(e);
+      s.error = message(e);
     }
     render();
   },
   async applyImport() {
     const imp = state.import;
+    const s = imp.sources[imp.source];
     imp.applying = true;
     render();
     try {
-      const count = await api.importApply(imp.path || null, [...imp.selected]);
+      const count = await api.importApply(imp.source, imp.source === 'openssh' ? imp.path || null : null, [...s.selected]);
       toast(t('已导入 {n} 台主机', { n: count }));
-      imp.preview = null;
+      // The other source may list the same names, so both read the catalog again next time.
+      for (const other of Object.values(imp.sources)) other.preview = null;
       state.view = 'hosts';
       await refresh();
     } catch (e) {
-      imp.error = message(e);
+      s.error = message(e);
     } finally {
       imp.applying = false;
       render();
