@@ -221,6 +221,23 @@ pub fn remove_host(
         .collect();
     Ok((h, pending))
 }
+/// How OpenSSH's "%.Ns" prints `value`: its first `limit` bytes. A cut inside a character arrives either
+/// without the partial character or with it replaced, depending on how the prompt reaches the helper.
+fn clipped(value: &str, limit: usize) -> Vec<String> {
+    if value.len() <= limit {
+        return vec![value.to_owned()];
+    }
+    let mut end = limit;
+    while !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut forms = vec![value[..end].to_owned()];
+    let lossy = String::from_utf8_lossy(&value.as_bytes()[..limit]).into_owned();
+    if lossy != forms[0] {
+        forms.push(lossy);
+    }
+    forms
+}
 #[cfg(target_os = "macos")]
 #[derive(Deserialize)]
 struct CredentialFailure {
@@ -249,16 +266,20 @@ impl Broker {
                 Authentication::Password {
                     credential_ref: Some(reference),
                 } => {
-                    let prompt = format!("{}@{}'s password: ", c.user, crate::ssh::alias(c.id));
                     let secret = credentials.get(reference)?;
-                    prompts.insert(prompt, secret);
+                    // OpenSSH prints at most 30 bytes of the user and 128 of the host ("%.30s@%.128s").
+                    for user in clipped(&c.user, 30) {
+                        let host = crate::ssh::alias(c.id);
+                        prompts.insert(format!("{user}@{host}'s password: "), secret.clone());
+                    }
                 }
                 Authentication::Key {
                     paths,
                     passphrase_ref: Some(reference),
                 } => {
                     let secret = credentials.get(reference)?;
-                    for p in paths {
+                    // A long key path is cut to its first 100 bytes ("%.100s").
+                    for p in paths.iter().flat_map(|p| clipped(p, 100)) {
                         prompts.insert(format!("Enter passphrase for key '{p}': "), secret.clone());
                     }
                 }
@@ -390,4 +411,22 @@ pub fn key_has_passphrase(path: &str) -> bool {
     };
     rest.get(..u32::from_be_bytes(*len) as usize)
         .is_some_and(|cipher| cipher != b"none")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clipped;
+
+    #[test]
+    fn prompts_cut_values_the_way_openssh_prints_them() {
+        assert_eq!(clipped("deploy", 30), ["deploy"]);
+        let path = format!("/Users/me/{}/id_ed25519", "a".repeat(100));
+        assert_eq!(clipped(&path, 100), [path[..100].to_owned()]);
+        // "密" takes bytes 99 to 101: the cut drops it, or a replacement character stands in for its first byte.
+        let path = format!("{}密钥", "a".repeat(99));
+        assert_eq!(
+            clipped(&path, 100),
+            ["a".repeat(99), format!("{}\u{FFFD}", "a".repeat(99))]
+        );
+    }
 }

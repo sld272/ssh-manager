@@ -5,7 +5,11 @@ mod traffic_lights;
 fn main() {
     // OpenSSH runs this executable as SSH_ASKPASS; answer before starting the window system.
     if std::env::var_os("SSH_MANAGER_ASKPASS").is_some() {
-        let prompt = std::env::args().nth(1).unwrap_or_default();
+        // A prompt cut inside a character is not valid Unicode; args() would panic on it.
+        let prompt = std::env::args_os()
+            .nth(1)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let ok = ssh_manager_core::credentials::askpass(&prompt).is_ok();
         std::process::exit(if ok { 0 } else { 1 });
     }

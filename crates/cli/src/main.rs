@@ -1117,7 +1117,11 @@ fn print_host(h: &Host, details: bool) -> Result<()> {
 }
 fn main() {
     if std::env::var_os("SSH_MANAGER_ASKPASS").is_some() {
-        let prompt = std::env::args().nth(1).unwrap_or_default();
+        // A prompt cut inside a character is not valid Unicode; args() would panic on it.
+        let prompt = std::env::args_os()
+            .nth(1)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         std::process::exit(if credentials::askpass(&prompt).is_ok() {
             0
         } else {
