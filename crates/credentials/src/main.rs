@@ -48,6 +48,10 @@ fn credential_error(e: keyring::Error) -> Error {
                 "无法访问系统凭据存储，请检查是否可用",
             )
         }
+        // The Windows Credential Manager holds at most 2560 bytes, which are UTF-16 there.
+        keyring::Error::TooLong(..) => {
+            Error::new("invalid_credential", "凭据过长，系统凭据存储无法保存")
+        }
         _ => Error::new(
             "credential_backend_unavailable",
             "无法访问系统凭据存储，请检查是否可用",
@@ -95,7 +99,7 @@ fn operate(reference: &str) -> Result<()> {
                     }
                 }
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(not(target_os = "macos"))]
             {
                 match entry.delete_credential() {
                     Ok(()) | Err(keyring::Error::NoEntry) => {}

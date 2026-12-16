@@ -433,7 +433,7 @@ enum ContextCommand {
     },
 }
 pub(crate) fn credential_helper() -> Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("ssh-manager-credentials"))
+    Ok(std::env::current_exe()?.with_file_name(platform::exe("ssh-manager-credentials")))
 }
 fn absolute(p: &std::path::Path) -> Result<PathBuf> {
     let expanded = importer::expand_home(&p.to_string_lossy())?;
@@ -924,14 +924,24 @@ fn dispatch(cli: &Cli, cancel: Arc<AtomicBool>) -> Result<Value> {
             limit,
         } => to_value(store.history(host.as_deref(), *status, *since, *limit)?),
         Commands::Doctor => {
-            let output = std::process::Command::new("ssh").arg("-V").output()?;
+            let ssh_program = platform::openssh("ssh");
+            let output = std::process::Command::new(&ssh_program)
+                .arg("-V")
+                .output()?;
             let version = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            let sftp = std::process::Command::new("sftp")
+            let sftp = std::process::Command::new(platform::openssh("sftp"))
                 .arg("-h")
                 .output()
                 .is_ok();
+            let (backend, interaction) = if cfg!(target_os = "macos") {
+                ("macos_keychain", "never")
+            } else if cfg!(windows) {
+                ("windows_credential_manager", "never")
+            } else {
+                ("secret_service", "password_backend_not_ready")
+            };
             Ok(
-                json!({"schema_version":1,"ssh":version,"sftp_available":sftp,"data_directory":store.root(),"credential_backend":if cfg!(target_os="macos"){"macos_keychain"}else{"secret_service"},"credential_helper":credentials.helper_executable,"credential_helper_available":credentials.helper_executable.is_file(),"credential_interaction":if cfg!(target_os="macos"){"never"}else{"password_backend_not_ready"},"remote_shell":"POSIX sh","verified_platform":"macOS","config_import":"static OpenSSH","output_encoding":"UTF-8 with replacement for invalid bytes"}),
+                json!({"schema_version":1,"ssh":version,"ssh_program":ssh_program,"sftp_available":sftp,"data_directory":store.root(),"credential_backend":backend,"credential_helper":credentials.helper_executable,"credential_helper_available":credentials.helper_executable.is_file(),"credential_interaction":interaction,"remote_shell":"POSIX sh","verified_platform":"macOS, Windows","config_import":"static OpenSSH","output_encoding":"UTF-8 with replacement for invalid bytes"}),
             )
         }
     }
