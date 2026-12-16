@@ -3,7 +3,7 @@ import { api, message } from './api.js';
 import {
   addHostDialog, confirmDialog, credentialDialog, editHostDialog,
 } from './dialogs.js';
-import { h, icon, replace, toast } from './dom.js';
+import { closeMenu, h, icon, replace, toast } from './dom.js';
 import { emptyHostsView, hostsView } from './hosts.js';
 import { setLanguage, t, windows } from './i18n.js';
 import { importView } from './import.js';
@@ -115,6 +115,8 @@ async function loadHistory() {
 const actions = {
   render,
   async navigate(view) {
+    // A menu belongs to the page it was opened on.
+    closeMenu();
     state.view = view;
     render();
     if (view === 'activity') { await loadHistory(); render(); }

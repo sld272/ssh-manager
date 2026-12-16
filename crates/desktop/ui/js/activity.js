@@ -1,4 +1,4 @@
-import { h, screen } from './dom.js';
+import { dropdown, h, screen } from './dom.js';
 import { caller, clock, duration, kind, statusPill } from './format.js';
 import { t } from './i18n.js';
 
@@ -58,7 +58,5 @@ function hosts(history) {
   return [...names].sort((a, b) => a[1].localeCompare(b[1]));
 }
 function picker(label, all, options, value, onPick) {
-  return h('select', { class: 'select', 'aria-label': label, onchange: (e) => { e.target.blur(); onPick(e.target.value || null); } },
-    h('option', { value: '' }, all),
-    options.map(([key, text]) => h('option', { value: key, selected: key === value }, text)));
+  return dropdown({ label, options: [['', all], ...options], value: value ?? '', onPick: (v) => onPick(v || null) });
 }

@@ -1,5 +1,5 @@
 import { api, message } from './api.js';
-import { h, icon, replace, toast } from './dom.js';
+import { dropdown, h, icon, replace, toast } from './dom.js';
 import { agentName, defaultConnection } from './format.js';
 import { t } from './i18n.js';
 
@@ -159,12 +159,12 @@ function hostDialog(view, { title, subtitle, submitLabel, save, done }) {
   const port = h('input', { class: 'input', type: 'number', min: 1, max: 65535, required: true, value: c?.port ?? 22 });
   const keys = keyFiles(a?.kind === 'key' ? a.paths : []);
   const keyField = h('div', { class: 'field' }, h('span', null, t('密钥文件')), keys.el);
-  const sourceSelect = h('select', { class: 'select', 'aria-label': t('密钥来源'), onchange: (e) => { source = e.target.value; drawSeg(); } });
+  const sourceSelect = dropdown({ label: t('密钥来源'), options: [], value: source, onPick: (v) => { source = v; drawSeg(); } });
   const drawSources = (agents) => {
     const options = [['file', t('密钥文件')], ...agents.map((g) => [agentChoice(g.socket), agentName(g.socket)])];
     // A socket set by an imported config stays selectable even when its agent is not running now.
     if (source !== 'file' && !options.some(([v]) => v === source)) options.push([source, agentName(source === 'system' ? null : source)]);
-    replace(sourceSelect, options.map(([v, label]) => h('option', { value: v, selected: v === source }, label)));
+    sourceSelect.setOptions(options, source);
   };
   drawSources([]);
   api.keyAgents().then(drawSources).catch(() => {});

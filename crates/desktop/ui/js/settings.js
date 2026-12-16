@@ -1,4 +1,4 @@
-import { h, icon, screen, toast } from './dom.js';
+import { dropdown, h, icon, screen, toast } from './dom.js';
 import { language, t, windows } from './i18n.js';
 
 const SKILL = 'https://github.com/sld272/ssh-manager/blob/main/skills/ssh-manager/SKILL.md';
@@ -57,8 +57,7 @@ export function settingsView(state, actions) {
   const env = view.environment;
   const change = (patch) => actions.saveSettings({ ...s, ...patch });
 
-  const select = (label, options, value, onPick) => h('select', { class: 'select', 'aria-label': label, onchange: (e) => onPick(e.target.value) },
-    options.map(([key, text]) => h('option', { value: key, selected: value === key }, text)));
+  const select = (label, options, value, onPick) => dropdown({ label, options, value, onPick });
   const language = select(t('语言'), [['system', t('跟随系统')], ['zh-CN', '简体中文'], ['en', 'English']], s.language, (v) => change({ language: v }));
   // Only installed terminals are listed.
   const terminal = select(t('默认终端'), view.terminals.map((app) => [app.id, app.id === 'terminal' ? t('系统终端') : app.name]), s.terminal, (v) => change({ terminal: v }));

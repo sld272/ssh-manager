@@ -116,10 +116,43 @@ export function screen({ title, sub, tools, body, footer }) {
       h('h1', { class: 'toolbar-title', ...drag }, title),
       sub && h('span', { class: 'toolbar-sub', ...drag }, sub),
       h('div', { class: 'spacer', ...drag }),
-      tools,
+      !windows && tools,
       captionButtons()),
+    // Windows keeps the title bar for the title and caption buttons; a page's own controls sit in a
+    // command bar below it, as in File Explorer.
+    windows && [tools].flat().some(Boolean) && h('div', { class: 'commandbar' }, tools),
     body,
     footer);
+}
+
+// A choice from a list. macOS shows its own pop-up menu for a select; WebView2 on Windows draws a plain
+// Chromium list, so Windows gets a button that opens a menu styled like the system's combo boxes.
+// The returned element keeps `setOptions(options, value)` for lists that change while it is shown.
+export function dropdown({ label, options, value, onPick, className = '' }) {
+  if (!windows) {
+    const el = h('select', {
+      class: `select ${className}`, 'aria-label': label,
+      onchange: (e) => { e.target.blur(); onPick(e.target.value); },
+    });
+    el.setOptions = (next, current) => replace(el, next.map(([key, text]) => h('option', { value: key, selected: key === current }, text)));
+    el.setOptions(options, value);
+    return el;
+  }
+  let list = options;
+  let current = value;
+  const text = h('span', { class: 'ellipsis' });
+  const el = h('button', {
+    type: 'button', class: `select combo ${className}`, 'aria-label': label, 'aria-haspopup': 'listbox',
+    onclick: () => showMenu(list.map(([key, name]) => ({
+      label: name,
+      checked: key === current,
+      run: () => { current = key; draw(); onPick(key); },
+    })), el, { align: 'start', minWidth: el.offsetWidth }),
+  }, text);
+  const draw = () => { text.textContent = (list.find(([key]) => key === current) ?? list[0])?.[1] ?? ''; };
+  el.setOptions = (next, selected) => { list = next; current = selected; draw(); };
+  draw();
+  return el;
 }
 
 export function toast(message) {
@@ -134,10 +167,14 @@ export function toast(message) {
 let openMenu = null;
 let closedBy = null;
 export function closeMenu() {
+  // A choice made with the keyboard leaves the focus on the button that opened the menu.
+  if (openMenu?.contains(document.activeElement)) openMenu.anchor?.focus({ preventScroll: true });
   openMenu?.remove();
   openMenu = null;
 }
-export function showMenu(items, at) {
+// `align: 'start'` lines the menu up with the left edge of its button instead of the right; an item with
+// `checked` is the current choice and takes the focus, so the arrow keys start from it.
+export function showMenu(items, at, { align = 'end', minWidth = 0 } = {}) {
   // The press on the button that opened the menu already closed it; that click must not reopen it.
   if (closedBy && closedBy === at) {
     closedBy = null;
@@ -147,18 +184,22 @@ export function showMenu(items, at) {
   const el = h('div', { class: 'menu', role: 'menu' }, items.filter(Boolean).map((item) => (item === '-'
     ? h('div', { class: 'menu-sep', role: 'separator' })
     : h('button', {
-      type: 'button', role: 'menuitem', class: `menu-item${item.danger ? ' danger' : ''}`,
+      type: 'button', role: 'menuitem', class: `menu-item${item.danger ? ' danger' : ''}${item.checked ? ' checked' : ''}`,
       onclick: () => { closeMenu(); item.run(); },
     }, item.label))));
   el.anchor = at instanceof Element ? at : null;
-  document.body.append(el);
+  if (minWidth) el.style.minWidth = `${minWidth}px`;
+  // A modal dialog sits in the top layer, above anything added to the body.
+  (el.anchor?.closest('dialog') ?? document.body).append(el);
   const box = el.getBoundingClientRect();
-  const [x, y] = el.anchor
-    ? [el.anchor.getBoundingClientRect().right - box.width, el.anchor.getBoundingClientRect().bottom + 4]
+  const anchor = el.anchor?.getBoundingClientRect();
+  const [x, y] = anchor
+    ? [align === 'start' ? anchor.left : anchor.right - box.width, anchor.bottom + 4]
     : at;
   el.style.left = `${Math.max(8, Math.min(x, window.innerWidth - box.width - 8))}px`;
   el.style.top = `${Math.max(8, Math.min(y, window.innerHeight - box.height - 8))}px`;
   openMenu = el;
+  el.querySelector('.menu-item.checked')?.focus({ preventScroll: true });
 }
 document.addEventListener('pointerdown', (e) => {
   if (!openMenu || openMenu.contains(e.target)) return;

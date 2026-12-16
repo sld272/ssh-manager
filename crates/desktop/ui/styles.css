@@ -336,7 +336,7 @@ dialog::backdrop { background: rgba(10, 10, 12, 0.32); }
    buttons, the sidebar names the app where the title would be, and controls follow Windows 11's shapes
    (4px controls, 8px surfaces, an accent pill for the current page, quiet menus). */
 [data-platform="windows"] {
-  --toolbar: 48px;
+  --toolbar: 44px;
   --sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
   --mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   --hover: rgba(0, 0, 0, 0.04);
@@ -382,6 +382,19 @@ dialog::backdrop { background: rgba(10, 10, 12, 0.32); }
 /* Fluent text fields mark focus with an accent underline rather than a halo. */
 [data-platform="windows"] :is(.input:focus, .textarea:focus, .tag-editor:focus-within, .search:focus-within) { border-color: var(--border-strong); border-bottom-color: var(--accent); box-shadow: inset 0 -1px 0 var(--accent); }
 [data-platform="windows"] .host-row[aria-pressed="true"] { background: var(--selected); box-shadow: none; }
-[data-platform="windows"] .menu-item { border-radius: 4px; height: 32px; }
+/* The title bar holds the title alone; a page's controls get a command bar of their own beneath it. */
+.commandbar { flex: none; display: flex; align-items: center; gap: 8px; height: 52px; padding: 0 var(--pad); border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto; scrollbar-width: none; }
+[data-platform="windows"] .toolbar:has(+ .commandbar) { border-bottom: 0; }
+.combo { display: inline-flex; align-items: center; text-align: left; cursor: default; }
+.combo:hover { background-color: var(--bg); }
+/* Menus open like Windows 11 flyouts: a short slide from their button, a soft shadow, and the current
+   choice marked with the same accent pill as the sidebar. */
+[data-platform="windows"] .menu { padding: 4px; border-color: var(--border); box-shadow: 0 8px 16px rgba(0, 0, 0, 0.14), 0 0 2px rgba(0, 0, 0, 0.1); animation: flyout 180ms cubic-bezier(0.1, 0.9, 0.2, 1); }
+@keyframes flyout { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { [data-platform="windows"] .menu { animation: none; } }
+[data-platform="windows"] .menu-item { position: relative; border-radius: 4px; height: 32px; padding: 0 12px; }
+[data-platform="windows"] .menu-item.checked { background: var(--selected); }
+[data-platform="windows"] .menu-item.checked::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--accent); }
 [data-platform="windows"] .menu-item:hover, [data-platform="windows"] .menu-item:focus-visible { background: var(--hover); color: var(--ink); }
 [data-platform="windows"] .menu-item.danger:hover, [data-platform="windows"] .menu-item.danger:focus-visible { background: var(--err-bg); color: var(--err); }
+[data-platform="windows"] .menu-item.checked:is(:hover, :focus-visible) { background: var(--selected); }
