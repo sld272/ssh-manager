@@ -297,8 +297,11 @@ function nav() {
     class: 'nav', 'aria-label': t('主导航'),
     onmouseenter: () => clearTimeout(closeTimer), onmouseleave: closeSoon,
   },
-  // The window's traffic lights sit here; the strip also drags the window.
-  h('div', { class: 'nav-top', 'data-tauri-drag-region': true }),
+  // The window's traffic lights sit here on macOS; Windows shows the app's name, as its title bar would.
+  // Either way the strip also drags the window.
+  h('div', { class: 'nav-top', 'data-tauri-drag-region': true },
+    windows && h('span', { class: 'brand-mark', 'data-tauri-drag-region': true }, icon('terminal', 12, 2.4)),
+    windows && h('span', { class: 'brand-name', 'data-tauri-drag-region': true }, 'ssh-manager')),
   h('div', { class: 'nav-group' },
     navItem('hosts', t('主机'), 'server', o && h('span', { class: 'nav-count' }, o.hosts.length)),
     navItem('activity', t('活动'), 'activity', running > 0 && h('span', { class: 'nav-badge' }, running)),

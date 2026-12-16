@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { t, windows } from './i18n.js';
 
 // Builds DOM nodes. Strings always become text nodes, so host notes or remote output never turn into markup.
 export function h(tag, props, ...children) {
@@ -75,6 +75,35 @@ export function icon(name, size = 16, stroke = 1.8) {
 // The sidebar toggle only shows in a narrow window; app.js owns the sidebar and listens for these.
 const sidebar = (action) => () => window.dispatchEvent(new CustomEvent('sidebar', { detail: action }));
 
+// Windows draws no title bar for this window (tauri.windows.conf.json); the toolbar is the title bar and
+// ends in the caption buttons, as in Windows 11's own apps. macOS keeps its traffic lights over the sidebar.
+const appWindow = () => window.__TAURI__.window.getCurrentWindow();
+let maximized = false;
+function captionButtons() {
+  if (!windows) return null;
+  // Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10: the system's own caption glyphs.
+  const button = (label, glyph, onclick, extra = '') => h('button', {
+    type: 'button', class: `caption-btn${extra}`, 'aria-label': label, title: label, tabindex: -1, onclick,
+  }, glyph);
+  return h('div', { class: 'caption' },
+    button(t('最小化'), '\uE921', () => appWindow().minimize()),
+    button(maximized ? t('向下还原') : t('最大化'), maximized ? '\uE923' : '\uE922', () => appWindow().toggleMaximize(), ' caption-max'),
+    button(t('关闭'), '\uE8BB', () => appWindow().close(), ' caption-close'));
+}
+if (windows) {
+  const sync = async () => {
+    maximized = await appWindow().isMaximized();
+    document.documentElement.classList.toggle('maximized', maximized);
+    for (const b of document.querySelectorAll('.caption-max')) {
+      b.textContent = maximized ? '\uE923' : '\uE922';
+      b.title = maximized ? t('向下还原') : t('最大化');
+      b.setAttribute('aria-label', b.title);
+    }
+  };
+  appWindow().onResized(sync);
+  sync();
+}
+
 // A view: a toolbar that also drags the window (the title bar is hidden), then the view's own panes.
 export function screen({ title, sub, tools, body, footer }) {
   const drag = { 'data-tauri-drag-region': true };
@@ -87,7 +116,8 @@ export function screen({ title, sub, tools, body, footer }) {
       h('h1', { class: 'toolbar-title', ...drag }, title),
       sub && h('span', { class: 'toolbar-sub', ...drag }, sub),
       h('div', { class: 'spacer', ...drag }),
-      tools),
+      tools,
+      captionButtons()),
     body,
     footer);
 }
