@@ -43,6 +43,26 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # The desktop app is built for macOS only; the CLI, its core and the credentials helper also run on Linux.
+      # The desktop app is built for macOS and Windows; the CLI, its core and the credentials helper also run on Linux.
       - run: cargo clippy --workspace --exclude ssh-manager-desktop --all-targets --locked -- -D warnings
       - run: cargo test --workspace --exclude ssh-manager-desktop --locked
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The process tests run their scripts with Git for Windows' sh, which the runner has.
+      - run: cargo test --workspace --locked
+      - run: cargo build --workspace --release --locked
+      - name: Check scripts
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/scripts/install.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors) { $errors; exit 1 }

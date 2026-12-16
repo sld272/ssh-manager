@@ -7,12 +7,12 @@
 ssh-manager 把服务器、登录方式、凭据和项目说明集中管理。agent 可以自己找到要操作的机器并执行命令，你不用再往对话里贴 IP、端口、账号或密码。它调用系统自带的 OpenSSH，服务器上不需要安装任何东西。
 
 - **自己的主机库**：从 `~/.ssh/config` 或 Tailscale 网络导入，也可以手动添加。导入后以 ssh-manager 的主机库为准，不会改动你的 SSH 配置文件。
-- **凭据留在本机**：密码和密钥密码存在系统钥匙串里。agent 可以使用已保存的登录方式，但看不到密码本身。
+- **凭据留在本机**：密码和密钥密码存在系统钥匙串里（Windows 上是凭据管理器）。agent 可以使用已保存的登录方式，但看不到密码本身。
 - **独立的主机信任**：ssh-manager 使用自己的 known_hosts。导入的主机沿用 `~/.ssh/known_hosts` 里的记录，新服务器在首次连接时记录身份，之后身份变化会停止连接。
 - **为 agent 设计**：所有命令都有 JSON 输出，另有本地 MCP 服务提供同样的能力。结果会明确区分成功、失败和结果未知。
 - **主机上下文**：项目路径、用途说明和 agent 记录随主机一起保存，新会话可以接着上次的进度。
 
-> 状态：早期开发中。已在 macOS 客户端连接 Linux 服务器的环境下实测。Linux 客户端暂不支持保存密码（密钥和 ssh-agent 可用）。暂不支持 Windows，桌面端是第一个预览版。
+> 状态：早期开发中。已在 macOS 和 Windows 客户端连接 Linux 服务器的环境下实测。Linux 客户端暂不支持保存密码（密钥和 ssh-agent 可用）。桌面端是第一个预览版。
 
 ## 安装
 
@@ -22,6 +22,15 @@ ssh-manager 把服务器、登录方式、凭据和项目说明集中管理。ag
 scripts/install.sh      # 安装 ssh-manager 和 ssh-manager-credentials 到 ~/.local/bin；在 macOS 上同时把桌面端装到 ~/Applications
 ssh-manager doctor
 ```
+
+在 Windows 10 或 11 上使用系统自带的 OpenSSH 客户端（或安装在 `C:\Program Files\OpenSSH` 的更新版 [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH)），不会使用 Git for Windows 自带的 `ssh`。构建需要 Rust 要求的 MSVC 构建工具。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1   # 把 CLI、凭据组件和桌面端装到 %LOCALAPPDATA%\Programs\ssh-manager，并加入 PATH 和开始菜单
+ssh-manager doctor
+```
+
+Windows 上的系统 ssh-agent 是 `ssh-agent` 服务（在管理员 PowerShell 中运行 `Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent`），1Password 的 agent 也使用同一个管道。私钥文件需要满足 OpenSSH for Windows 的权限要求：只有你、SYSTEM 和 Administrators 可以读取。
 
 ## 快速上手
 
@@ -66,9 +75,9 @@ ssh-manager exec web --project blog -- 'docker compose ps'
 
 ## 桌面端
 
-基于 Tauri 的桌面应用，与 CLI、MCP 共用同一个主机库。可以查看主机的实时在线状态（窗口打开时每隔几分钟做一次不登录的探测）、连接路径、信任与登录状态，以及可按调用方和主机筛选的操作记录；也可以从 `~/.ssh/config` 或 Tailscale 导入、修改主机地址、用户和登录方式、保存密码、在终端中打开主机（终端、Ghostty 或 iTerm）。设置中可以切换语言、外观、默认终端，以及复制接入 agent 的提示词。
+基于 Tauri 的桌面应用，与 CLI、MCP 共用同一个主机库。可以查看主机的实时在线状态（窗口打开时每隔几分钟做一次不登录的探测）、连接路径、信任与登录状态，以及可按调用方和主机筛选的操作记录；也可以从 `~/.ssh/config` 或 Tailscale 导入、修改主机地址、用户和登录方式、保存密码、在终端中打开主机（macOS 上是终端、Ghostty 或 iTerm，Windows 上是控制台或 Windows Terminal）。设置中可以切换语言、外观、默认终端，以及复制接入 agent 的提示词。
 
-`scripts/install.sh` 会和 CLI 一起构建桌面端，安装为 `~/Applications/ssh-manager.app`，保证两者版本一致；设置 `SSH_MANAGER_APP_DIR` 可以换一个安装位置。开发时可以用 `cargo run --release -p ssh-manager-desktop` 直接从源码运行，它会使用已安装的凭据组件。
+`scripts/install.sh` 会和 CLI 一起构建桌面端，安装为 `~/Applications/ssh-manager.app`，保证两者版本一致；设置 `SSH_MANAGER_APP_DIR` 可以换一个安装位置。Windows 上 `scripts\install.ps1` 会把 `ssh-manager-desktop.exe` 装在 CLI 旁边并加入开始菜单；桌面端需要 WebView2 运行时，Windows 11 和保持更新的 Windows 10 已自带。开发时可以用 `cargo run --release -p ssh-manager-desktop` 直接从源码运行，它会使用已安装的凭据组件。
 
 ## 接入 agent
 
@@ -79,7 +88,7 @@ ssh-manager 是一个本地 MCP 服务（只用 stdio，不监听网络端口）
 
 - 名称：ssh-manager
 - 传输方式：stdio（本地进程，不开放网络端口）
-- 命令：ssh-manager 的绝对路径（通常是 ~/.local/bin/ssh-manager，请写成完整路径）
+- 命令：ssh-manager 的绝对路径（通常是 ~/.local/bin/ssh-manager，Windows 上是 %LOCALAPPDATA%\Programs\ssh-manager\ssh-manager.exe，请写成完整路径）
 - 参数：mcp
 
 请用你自己支持的方式添加，作用范围是当前用户而不是某个项目：可以用你自带的 `mcp add` 命令，也可以写入你的 MCP 配置文件。不要改动与 ssh-manager 无关的配置。如果需要重启你才能生效，请告诉我。

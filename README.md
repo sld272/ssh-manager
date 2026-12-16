@@ -7,12 +7,12 @@ A personal SSH workbench for you and your AI agents.
 ssh-manager keeps your servers, logins, credentials and project notes in one place, so an agent can find the right machine and run commands on it without you pasting IPs, ports, usernames or passwords into the chat. It drives the system OpenSSH client; nothing needs to be installed on the servers.
 
 - **Your own host catalog.** Import hosts from `~/.ssh/config` or your Tailscale network, or add them by hand. After import, ssh-manager uses its own catalog and never edits your SSH files.
-- **Credentials stay local.** Passwords and key passphrases live in the system keychain. Agents use saved logins but never see the secrets.
+- **Credentials stay local.** Passwords and key passphrases live in the system keychain (Windows Credential Manager on Windows). Agents use saved logins but never see the secrets.
 - **Separate host trust.** ssh-manager keeps its own known_hosts. Imported hosts bring their records from `~/.ssh/known_hosts`, a new server is recorded on its first connection, and connections stop if a server's identity changes.
 - **Built for agents.** Every command has JSON output, and a local MCP server exposes the same features. Results report clearly whether a command succeeded, failed, or has an unknown outcome.
 - **Context for each host.** Project paths, descriptions and agent notes are saved with each host, so a new session can pick up where the last one left off.
 
-> Status: early development. Verified on a macOS client against Linux servers. On Linux clients, password storage is not available yet (keys and ssh-agent work). Windows is not supported yet, and the desktop app is a first preview. CLI messages are currently in Chinese; the app can switch between Chinese and English.
+> Status: early development. Verified on macOS and Windows clients against Linux servers. On Linux clients, password storage is not available yet (keys and ssh-agent work). The desktop app is a first preview. CLI messages are currently in Chinese; the app can switch between Chinese and English.
 
 ## Install
 
@@ -22,6 +22,15 @@ Requires Rust 1.89+ and OpenSSH (`ssh`, `sftp`, `ssh-keygen`, `ssh-keyscan`).
 scripts/install.sh      # installs ssh-manager and ssh-manager-credentials to ~/.local/bin, and on macOS the app to ~/Applications
 ssh-manager doctor
 ```
+
+On Windows 10 or 11, use the OpenSSH client that comes with Windows (or a newer [Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH) release in `C:\Program Files\OpenSSH`); Git for Windows' `ssh` is not used. Building needs the MSVC build tools that Rust asks for.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1   # CLI, credentials helper and app to %LOCALAPPDATA%\Programs\ssh-manager, added to your PATH and Start menu
+ssh-manager doctor
+```
+
+On Windows the system ssh-agent is the `ssh-agent` service (`Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent` in an administrator PowerShell); 1Password's agent uses the same pipe. Private key files need the permissions OpenSSH for Windows asks for: readable only by you, SYSTEM and Administrators.
 
 ## Quick start
 
@@ -66,9 +75,9 @@ Add `--json` to any command for structured output. See `ssh-manager --help` for 
 
 ## Desktop app
 
-A Tauri desktop app shares the same catalog as the CLI and MCP server. It shows your hosts with live reachability (a login-free probe every few minutes while the window is open), connection paths, trust and login status, plus an operation history you can filter by caller and host. You can import from `~/.ssh/config` or Tailscale, edit a host's address, user and login method, save passwords, open a host in your terminal (Terminal, Ghostty or iTerm). Settings cover language, appearance, the default terminal and the agent setup prompt.
+A Tauri desktop app shares the same catalog as the CLI and MCP server. It shows your hosts with live reachability (a login-free probe every few minutes while the window is open), connection paths, trust and login status, plus an operation history you can filter by caller and host. You can import from `~/.ssh/config` or Tailscale, edit a host's address, user and login method, save passwords, open a host in your terminal (Terminal, Ghostty or iTerm on macOS; the console or Windows Terminal on Windows). Settings cover language, appearance, the default terminal and the agent setup prompt.
 
-`scripts/install.sh` builds the app together with the CLI and installs it as `~/Applications/ssh-manager.app`, so the two always match. Set `SSH_MANAGER_APP_DIR` to install it elsewhere. During development, `cargo run --release -p ssh-manager-desktop` runs it straight from the source tree and uses the installed credentials helper.
+`scripts/install.sh` builds the app together with the CLI and installs it as `~/Applications/ssh-manager.app`, so the two always match. Set `SSH_MANAGER_APP_DIR` to install it elsewhere. On Windows, `scripts\install.ps1` installs `ssh-manager-desktop.exe` next to the CLI and adds it to the Start menu; the app needs the WebView2 runtime, which Windows 11 and an up-to-date Windows 10 already have. During development, `cargo run --release -p ssh-manager-desktop` runs it straight from the source tree and uses the installed credentials helper.
 
 ## Use with agents
 
@@ -79,7 +88,7 @@ Add ssh-manager as one of your MCP servers so you can use the SSH hosts I keep o
 
 - Name: ssh-manager
 - Transport: stdio (a local process; it opens no network port)
-- Command: the absolute path of `ssh-manager` (usually ~/.local/bin/ssh-manager, written out in full)
+- Command: the absolute path of `ssh-manager` (usually ~/.local/bin/ssh-manager, or %LOCALAPPDATA%\Programs\ssh-manager\ssh-manager.exe on Windows, written out in full)
 - Arguments: mcp
 
 Add it the way you support, for the current user rather than one project: your own `mcp add` command or your MCP config file. Do not change anything unrelated to ssh-manager. Tell me if I need to restart you for it to take effect.
