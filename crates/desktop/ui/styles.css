@@ -131,9 +131,13 @@ h1, h2, h3, p { margin: 0; }
 .nav-item.warn { color: var(--warn); }
 .nav-group { display: flex; flex-direction: column; gap: 1px; }
 .nav-label { padding: 0 10px 4px; font-size: 11px; font-weight: 600; color: var(--text3); }
-.nav-item { display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--body2); text-align: left; }
+.nav-item { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--body2); text-align: left; }
 .nav-item:hover { background: var(--hover); }
-.nav-item[aria-current="page"], .nav-item[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
+.nav-item[aria-current="page"] { color: var(--ink); font-weight: 600; }
+/* The current page's background is its own element, painted under every label of the sidebar (the
+   sidebar is its stacking context), so it can slide past other items to the new page. */
+.nav { isolation: isolate; }
+.nav-selection { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--surface); box-shadow: var(--shadow); pointer-events: none; }
 .nav-item > svg { flex: none; }
 .nav-count { font-size: 11px; color: var(--text3); font-weight: 500; }
 .nav-badge { font-size: 11px; font-weight: 600; color: #FFFFFF; background: var(--accent); border-radius: 999px; padding: 0 6px; line-height: 17px; }
@@ -365,9 +369,10 @@ dialog::backdrop { background: rgba(10, 10, 12, 0.32); }
 .brand-mark { width: 18px; height: 18px; flex: none; border-radius: 4px; background: var(--brand); color: var(--surface); display: inline-flex; align-items: center; justify-content: center; }
 .brand-name { font-size: 12px; color: var(--text2); }
 [data-platform="windows"] .nav-label { padding: 8px 12px 4px; }
-[data-platform="windows"] .nav-item { position: relative; height: 36px; padding: 0 12px; gap: 12px; border-radius: 4px; font-size: 14px; }
-[data-platform="windows"] .nav-item[aria-current="page"], [data-platform="windows"] .nav-item[aria-pressed="true"] { background: var(--selected); box-shadow: none; font-weight: 400; }
-[data-platform="windows"] .nav-item[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--accent); }
+[data-platform="windows"] .nav-item { height: 36px; padding: 0 12px; gap: 12px; border-radius: 4px; font-size: 14px; }
+[data-platform="windows"] .nav-item[aria-current="page"] { font-weight: 400; }
+[data-platform="windows"] .nav-selection { background: var(--selected); box-shadow: none; }
+[data-platform="windows"] .nav-selection::before { content: ""; position: absolute; left: 0; top: 50%; width: 3px; height: 16px; margin-top: -8px; border-radius: 2px; background: var(--accent); }
 [data-platform="windows"] .tag-list { padding: 0 12px; }
 
 [data-platform="windows"] :is(.btn, .btn-sm, .icon-btn, .input, .textarea, .select, .search, .tag-editor, .key-file, .segmented, .host-row, .hop) { border-radius: 4px; }

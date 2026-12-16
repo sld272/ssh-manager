@@ -117,10 +117,12 @@ const actions = {
   async navigate(view) {
     // A menu belongs to the page it was opened on.
     closeMenu();
+    // The page arrives with its records instead of drawing empty first, unless reading them is slow.
+    const loading = { activity: loadHistory, settings: loadSettings }[view]?.();
+    if (loading) await Promise.race([loading, new Promise((done) => { setTimeout(done, 250); })]);
     state.view = view;
     render();
-    if (view === 'activity') { await loadHistory(); render(); }
-    if (view === 'settings') { await loadSettings(); render(); }
+    if (loading) { await loading; render(); }
     if (view === 'import') {
       for (const [source, s] of Object.entries(state.import.sources)) if (!s.preview) actions.loadImport(source);
     }
@@ -251,10 +253,14 @@ const actions = {
 };
 
 function navItem(view, label, iconName, extra) {
+  const current = state.view === view;
   return h('button', {
-    type: 'button', class: 'nav-item', title: label, 'aria-current': state.view === view ? 'page' : null,
-    onclick: () => actions.navigate(view),
-  }, icon(iconName, 15), h('span', { class: 'grow label ellipsis' }, label), extra);
+    type: 'button', class: 'nav-item', title: label, 'aria-current': current ? 'page' : null,
+    onclick: () => { if (!current) actions.navigate(view); },
+  },
+  // The selection is an element of its own so it can slide from the previous page's item (see render).
+  current && h('span', { class: 'nav-selection', 'aria-hidden': 'true' }),
+  icon(iconName, 15), h('span', { class: 'grow label ellipsis' }, label), extra);
 }
 
 function hostFilters() {
@@ -334,16 +340,45 @@ function content() {
 
 // Each pane scrolls on its own; a refresh must not jump any of them back to the top.
 const PANES = ['.nav', '.host-list', '.host-detail', '.main-body'];
+// Motion follows Windows 11: a new page rises into place while the old one is simply gone, the sidebar's
+// selection slides to the new item, and another host's details fade in. A redraw of the same page and
+// the same host stays still, and nothing moves when the system asks for reduced motion.
+const EASE = 'cubic-bezier(0.1, 0.9, 0.2, 1)';
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 function render() {
   const app = document.getElementById('app');
   const sameView = app.dataset.view === state.view;
+  const sameHost = app.dataset.host === String(state.selected);
   const scroll = PANES.map((selector) => app.querySelector(selector)?.scrollTop ?? 0);
+  const selection = app.querySelector('.nav-selection')?.getBoundingClientRect();
   replace(app, h('div', { class: 'app' }, nav(), content()));
+  const firstDraw = !app.dataset.view;
   app.dataset.view = state.view;
+  app.dataset.host = String(state.selected);
   PANES.forEach((selector, i) => {
     const pane = app.querySelector(selector);
     if (pane && (sameView || selector === '.nav')) pane.scrollTop = scroll[i];
   });
+  if (firstDraw || still()) return;
+  if (!sameView) {
+    app.querySelector('.main')?.animate(
+      [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 260, easing: EASE },
+    );
+    const moved = app.querySelector('.nav-selection');
+    if (selection && moved) {
+      const now = moved.getBoundingClientRect();
+      moved.animate(
+        [{ transform: `translateY(${selection.top - now.top}px)` }, { transform: 'none' }],
+        { duration: 280, easing: EASE },
+      );
+    }
+  } else if (!sameHost && state.view === 'hosts') {
+    app.querySelector('.host-detail')?.animate(
+      [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 180, easing: EASE },
+    );
+  }
 }
 
 // Agents and the CLI change the same catalog; pick up their work while the window is idle.
