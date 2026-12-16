@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = Store::open(Store::default_root()?)?;
     let credentials = SystemCredentials {
         helper_executable: std::path::PathBuf::from(&helper)
-            .with_file_name("ssh-manager-credentials"),
+            .with_file_name(ssh_manager_core::platform::exe("ssh-manager-credentials")),
     };
     let transport = OpenSsh {
         store: &store,

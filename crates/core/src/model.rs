@@ -167,7 +167,7 @@ impl Host {
             )?;
             require(c.port > 0, "invalid_port", "端口必须在 1 到 65535 之间")?;
             if let Some(p) = &c.identity_agent {
-                validate_absolute_path(p)?;
+                validate_local_path(p)?;
             }
             if let Authentication::Key { paths, .. } = &c.authentication {
                 require(
@@ -176,7 +176,7 @@ impl Host {
                     "至少需要一个密钥文件",
                 )?;
                 for p in paths {
-                    validate_absolute_path(p)?;
+                    validate_local_path(p)?;
                 }
             }
         }
@@ -205,6 +205,16 @@ pub fn validate_name(s: &str) -> Result<()> {
     )
 }
 // A relative cwd such as "../srv" is ambiguous, and a path containing a newline would create a second SFTP batch command.
+/// A full path on this machine, such as a key file or an agent socket; on Windows also a drive path or a pipe.
+/// "/..." passes everywhere, so a catalog restored from another system still loads and reports the missing file.
+pub fn validate_local_path(s: &str) -> Result<()> {
+    require(
+        crate::platform::is_local_absolute(s) && !s.chars().any(|c| c.is_control()),
+        "invalid_path",
+        "请提供不含控制字符的绝对路径",
+    )
+}
+/// A full path on the server, which is always a POSIX system.
 pub fn validate_absolute_path(s: &str) -> Result<()> {
     require(
         s.starts_with('/') && !s.chars().any(|c| c.is_control()),

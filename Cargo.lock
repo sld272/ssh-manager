@@ -3810,6 +3810,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "directories",
+ "dunce",
  "fs2",
  "glob",
  "libc",
@@ -3821,6 +3822,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

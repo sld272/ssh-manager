@@ -105,7 +105,28 @@ const IGNORED: &[(&str, &str)] = &[
     ("usekeychain", PASSPHRASE),
     ("addkeystoagent", PASSPHRASE),
 ];
+/// OpenSSH reads a backslash as an escape only before a quote, a backslash or a space, so on Windows
+/// "IdentityFile C:\Users\me\.ssh\id" keeps its separators; shell-words would drop them.
+#[cfg(windows)]
+fn keep_separators(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '\\' {
+            match chars.peek() {
+                Some('\'' | '"' | '\\' | ' ') => out.extend(chars.next()),
+                _ => out.push('\\'),
+            }
+        }
+    }
+    out
+}
 fn tokens(line: &str) -> Result<Vec<String>> {
+    #[cfg(windows)]
+    let line = keep_separators(line);
+    #[cfg(windows)]
+    let line = line.as_str();
     let mut quote = None;
     let mut escaped = false;
     let mut end = line.len();
@@ -140,7 +161,7 @@ fn read_structure(
     block: &mut Block,
     stack: &mut HashSet<PathBuf>,
 ) -> Result<PathBuf> {
-    let canonical = file.canonicalize().map_err(|e| {
+    let canonical = platform::canonicalize(file).map_err(|e| {
         Error::new(
             "include_unavailable",
             format!("无法读取配置 {}：{e}", file.display()),
@@ -224,7 +245,7 @@ fn read_structure(
             if !copies.is_empty() {
                 let paths: Vec<_> = copies
                     .iter()
-                    .map(|p| format!("\"{}\"", p.display()))
+                    .map(|p| format!("\"{}\"", platform::ssh_path(p)))
                     .collect();
                 out.push_str(&format!("Include {}\n", paths.join(" ")));
             }
@@ -280,10 +301,14 @@ pub fn home() -> Result<PathBuf> {
         .ok_or_else(|| Error::new("home_unavailable", "无法确定用户目录"))
 }
 pub fn expand_home(value: &str) -> Result<PathBuf> {
-    if let Some(v) = value.strip_prefix("~/") {
-        Ok(home()?.join(v))
-    } else {
-        Ok(PathBuf::from(value))
+    let rest = value
+        .strip_prefix("~/")
+        .or_else(|| value.strip_prefix("~\\").filter(|_| cfg!(windows)));
+    match rest {
+        // OpenSSH for Windows prints "~/.ssh/id_ed25519"; keep one kind of separator in what is shown.
+        Some(v) if cfg!(windows) => Ok(home()?.join(v.replace('/', "\\"))),
+        Some(v) => Ok(home()?.join(v)),
+        None => Ok(PathBuf::from(value)),
     }
 }
 fn matches(patterns: &[String], name: &str) -> bool {
@@ -310,7 +335,8 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
         ignored: vec![],
         skipped: vec![],
         warnings: vec![],
-        sanitized: tempfile::Builder::new().prefix("sshm-import-").tempdir()?,
+        // OpenSSH for Windows refuses an included file that other accounts can change.
+        sanitized: platform::private_temp_dir("sshm-import-")?,
         copies: 0,
     };
     let sanitized = read_structure(
@@ -325,7 +351,7 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
         selected.to_vec()
     };
     let mut plan = ImportPlan {
-        source: source.canonicalize()?.to_string_lossy().into(),
+        source: platform::canonicalize(source)?.to_string_lossy().into(),
         hosts: vec![],
         warnings: structure.warnings.clone(),
         ignored: vec![],
@@ -353,10 +379,10 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
         let name = names[index].clone();
         index += 1;
         model::validate_name(&name)?;
-        let mut cmd = Command::new("ssh");
+        let mut cmd = Command::new(platform::openssh("ssh"));
         cmd.arg("-G")
             .arg("-F")
-            .arg(&sanitized)
+            .arg(platform::ssh_path(&sanitized))
             .arg("--")
             .arg(&name)
             .env("LC_ALL", "C");
@@ -473,7 +499,7 @@ pub fn preview(source: &Path, selected: &[String]) -> Result<ImportPlan> {
         }
         let agent = value("identityagent");
         if !agent.is_empty() && !matches!(c.authentication, Authentication::Password { .. }) {
-            if agent.starts_with('/') {
+            if model::validate_local_path(&agent).is_ok() {
                 c.identity_agent = Some(agent.clone());
             } else {
                 // "IdentityAgent SSH_AUTH_SOCK" or "none" names no socket that a managed connection can use.

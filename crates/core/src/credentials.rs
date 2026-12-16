@@ -2,8 +2,8 @@ use crate::{Authentication, Error, Result, model::Connection};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    ffi::OsString,
     io::{Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::{
         Arc,
@@ -21,6 +21,7 @@ pub trait CredentialStore {
     fn delete(&self, reference: &str) -> Result<()>;
 }
 /// A dedicated executable isolates keychain policy and identity from the CLI and embedding applications.
+/// On Windows it reads the Credential Manager.
 pub struct SystemCredentials {
     pub helper_executable: PathBuf,
 }
@@ -38,7 +39,7 @@ impl SystemCredentials {
             "此平台的密码存储尚未开放，请使用密钥文件或 ssh-agent",
         ))
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn invoke(
         &self,
         reference: &str,
@@ -238,7 +239,7 @@ fn clipped(value: &str, limit: usize) -> Vec<String> {
     }
     forms
 }
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 #[derive(Deserialize)]
 struct CredentialFailure {
     code: String,
@@ -249,9 +250,59 @@ struct Request {
     token: String,
     prompt: String,
 }
+/// Where the askpass helper reaches the broker: a Unix socket in a private directory, or on Windows, whose
+/// standard library has no Unix sockets, a loopback TCP port. Either way only the operation's token is answered.
+#[cfg(unix)]
+mod channel {
+    pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+    pub struct Endpoint {
+        _directory: tempfile::TempDir,
+        pub listener: Listener,
+        pub address: std::ffi::OsString,
+    }
+    pub fn listen() -> std::io::Result<Endpoint> {
+        // Use the OS temporary directory: data roots such as ~/Library/Application Support/... exceed sockaddr_un's path limit.
+        let directory = crate::platform::private_temp_dir("sshm-")?;
+        let socket = directory.path().join("auth");
+        let listener = Listener::bind(&socket)?;
+        Ok(Endpoint {
+            _directory: directory,
+            listener,
+            address: socket.into_os_string(),
+        })
+    }
+    pub fn connect(address: &std::ffi::OsStr) -> std::io::Result<Stream> {
+        Stream::connect(address)
+    }
+}
+#[cfg(not(unix))]
+mod channel {
+    pub use std::net::{TcpListener as Listener, TcpStream as Stream};
+    pub struct Endpoint {
+        pub listener: Listener,
+        pub address: std::ffi::OsString,
+    }
+    pub fn listen() -> std::io::Result<Endpoint> {
+        let listener = Listener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let address = listener.local_addr()?.to_string().into();
+        Ok(Endpoint { listener, address })
+    }
+    pub fn connect(address: &std::ffi::OsStr) -> std::io::Result<Stream> {
+        let address: std::net::SocketAddr = address
+            .to_str()
+            .and_then(|a| a.parse().ok())
+            .ok_or(std::io::ErrorKind::InvalidInput)?;
+        // Only ever the loopback port the broker printed, never a host from the environment.
+        if !address.ip().is_loopback() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        Stream::connect_timeout(&address, std::time::Duration::from_secs(3))
+    }
+}
 pub struct Broker {
-    _directory: tempfile::TempDir,
-    pub socket: PathBuf,
+    _endpoint: channel::Endpoint,
+    /// What the askpass helper connects to, passed in SSH_MANAGER_AUTH_SOCKET.
+    pub socket: OsString,
     pub token: String,
     pub denied: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -287,12 +338,9 @@ impl Broker {
             }
         }
         let redactions = prompts.values().cloned().collect();
-        // Use the OS temporary directory: data roots such as ~/Library/Application Support/... exceed sockaddr_un's path limit.
-        let directory = tempfile::Builder::new()
-            .prefix("sshm-")
-            .tempdir_in("/tmp")?;
-        let socket = directory.path().join("auth");
-        let listener = UnixListener::bind(&socket)?;
+        let endpoint = channel::listen()?;
+        let socket = endpoint.address.clone();
+        let listener = endpoint.listener.try_clone()?;
         listener.set_nonblocking(true)?;
         let token = uuid::Uuid::new_v4().to_string();
         let worker_token = token.clone();
@@ -304,6 +352,8 @@ impl Broker {
             while !worker_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // Some systems hand out accepted connections in the listener's non-blocking mode.
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                         let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
                         let mut data = String::new();
@@ -326,7 +376,7 @@ impl Broker {
             }
         });
         Ok(Self {
-            _directory: directory,
+            _endpoint: endpoint,
             socket,
             token,
             denied,
@@ -359,7 +409,7 @@ pub fn askpass(prompt: &str) -> Result<()> {
         .ok_or_else(|| Error::new("authentication_unavailable", "认证会话不存在"))?;
     let token = std::env::var("SSH_MANAGER_AUTH_TOKEN")
         .map_err(|_| Error::new("authentication_unavailable", "认证会话不存在"))?;
-    let mut stream = UnixStream::connect(path)?;
+    let mut stream = channel::connect(&path)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(3)))?;
     stream.write_all(

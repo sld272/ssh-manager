@@ -1,7 +1,6 @@
 use crate::{error::require, *};
 use rusqlite::{Connection as Db, OptionalExtension, params};
 use std::{
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -10,14 +9,7 @@ pub struct Store {
     db: Db,
     root: PathBuf,
 }
-pub fn private_dir(path: &Path) -> Result<()> {
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
-    Ok(())
-}
+pub use crate::platform::private_dir;
 impl Store {
     pub fn default_root() -> Result<PathBuf> {
         directories::ProjectDirs::from("dev", "ssh-manager", "ssh-manager")
@@ -31,10 +23,10 @@ impl Store {
     }
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         private_dir(root.as_ref())?;
-        let root = root.as_ref().canonicalize()?;
+        let root = crate::platform::canonicalize(root.as_ref())?;
         let path = root.join("catalog.sqlite3");
         let db = Db::open(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        crate::platform::private_file(&path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.pragma_update(None, "foreign_keys", "ON")?;
         // Two MCP requests can open a new catalog simultaneously; serialize the version check and schema creation.

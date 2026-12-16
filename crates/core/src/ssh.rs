@@ -111,7 +111,7 @@ impl OpenSsh<'_> {
                 (&conn.identity_agent, &conn.authentication)
             {
                 error::require(
-                    std::path::Path::new(socket).exists(),
+                    platform::agent_available(socket),
                     "agent_unavailable",
                     &format!("ssh-agent 套接字不存在：{socket}，请确认提供密钥的应用正在运行"),
                 )?;
@@ -126,16 +126,13 @@ impl OpenSsh<'_> {
         }
         let broker = Broker::start(&connections, self.credentials)?;
         // ProxyJump's implicit command interpolates -F without shell quoting; a private /tmp path avoids spaces in macOS Application Support.
-        let directory = tempfile::Builder::new()
-            .prefix("sshm-config-")
-            .tempdir_in("/tmp")?;
+        let directory = platform::private_temp_dir("sshm-config-")?;
         let config = directory.path().join("config");
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&config)?;
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        platform::private_file(&config)?;
         writeln!(
             file,
             "Host *\n  UserKnownHostsFile {}\n  GlobalKnownHostsFile /dev/null\n  UpdateHostKeys no\n  CheckHostIP no\n  ForwardAgent no\n  ForwardX11 no\n  PermitLocalCommand no\n  ControlMaster no\n  ControlPath none\n  ConnectTimeout 10\n  ConnectionAttempts 1\n  ServerAliveInterval 5\n  ServerAliveCountMax 2\n  NumberOfPasswordPrompts 1\n  KbdInteractiveAuthentication no\n  LogLevel ERROR",
@@ -212,9 +209,9 @@ impl OpenSsh<'_> {
         })
     }
     pub(crate) fn command(&self, program: &str, session: &Session) -> Command {
-        let mut cmd = Command::new(program);
+        let mut cmd = Command::new(platform::openssh(program));
         cmd.arg("-F")
-            .arg(&session.config)
+            .arg(platform::ssh_path(&session.config))
             .env("LC_ALL", "C")
             .env("SSH_ASKPASS", &self.askpass_executable)
             .env("SSH_ASKPASS_REQUIRE", "force")
@@ -230,8 +227,8 @@ impl OpenSsh<'_> {
         let h = self.store.host(host)?;
         let c = h.connection(connection)?;
         let session = self.prepare(&h, c, true)?;
-        let mut cmd = Command::new("ssh");
-        cmd.arg("-F").arg(&session.config);
+        let mut cmd = Command::new(platform::openssh("ssh"));
+        cmd.arg("-F").arg(platform::ssh_path(&session.config));
         if session.broker.answers_prompts() {
             cmd.env("SSH_ASKPASS", &self.askpass_executable)
                 .env("SSH_ASKPASS_REQUIRE", "force")

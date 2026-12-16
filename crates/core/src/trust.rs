@@ -57,7 +57,7 @@ pub fn scan(store: &Store, host: &str, connection: Option<&str>) -> Result<Vec<H
         "trust_scan_requires_direct_connection",
         "跳板后的主机请从已有 known_hosts 导入信任记录",
     )?;
-    let mut cmd = Command::new("ssh-keyscan");
+    let mut cmd = Command::new(crate::platform::openssh("ssh-keyscan"));
     cmd.args(["-T", "5", "-p", &c.port.to_string(), &c.address]);
     let r = process::run(
         cmd,
@@ -69,6 +69,12 @@ pub fn scan(store: &Store, host: &str, connection: Option<&str>) -> Result<Vec<H
         None,
     )?;
     let keys = parse_keys(&String::from_utf8_lossy(&r.stdout.bytes))?;
+    #[cfg(windows)]
+    let keys = if keys.is_empty() && r.termination.is_none() {
+        scan_with_ssh(c)?
+    } else {
+        keys
+    };
     error::require(
         r.termination.is_none() && !keys.is_empty(),
         "host_key_scan_failed",
@@ -76,12 +82,70 @@ pub fn scan(store: &Store, host: &str, connection: Option<&str>) -> Result<Vec<H
     )?;
     Ok(keys)
 }
+/// The ssh-keyscan that ships with Windows (OpenSSH 9.5) offers a key exchange it cannot complete, so it
+/// reads nothing from a server that also supports sntrup761x25519. ssh negotiates correctly: one connection
+/// per key type records the key the server presents, then gives up at login without offering anything.
+#[cfg(windows)]
+fn scan_with_ssh(c: &Connection) -> Result<Vec<HostKey>> {
+    let directory = crate::platform::private_temp_dir("sshm-scan-")?;
+    let file = directory.path().join("known_hosts");
+    let known = format!(
+        "UserKnownHostsFile=\"{}\"",
+        crate::platform::ssh_path(&file)
+    );
+    for algorithms in [
+        "ssh-ed25519",
+        "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521",
+        "rsa-sha2-512,rsa-sha2-256",
+    ] {
+        let mut cmd = Command::new(crate::platform::openssh("ssh"));
+        cmd.args(["-F", "none", "-T", "-n", "-p", &c.port.to_string()])
+            .args(["-l", &c.user, "-o", &known])
+            .args(["-o", &format!("HostKeyAlgorithms={algorithms}")]);
+        for option in [
+            "GlobalKnownHostsFile=/dev/null",
+            "StrictHostKeyChecking=accept-new",
+            "HostKeyAlias=scan",
+            "HashKnownHosts=no",
+            "UpdateHostKeys=no",
+            "CheckHostIP=no",
+            "BatchMode=yes",
+            "ConnectTimeout=5",
+            "IdentityAgent=none",
+            "IdentityFile=none",
+            "PubkeyAuthentication=no",
+            "PasswordAuthentication=no",
+            "KbdInteractiveAuthentication=no",
+            "GSSAPIAuthentication=no",
+            "HostbasedAuthentication=no",
+            "LogLevel=ERROR",
+        ] {
+            cmd.args(["-o", option]);
+        }
+        cmd.args(["--", &c.address]);
+        // Login always fails; only the key it recorded first matters.
+        process::run(
+            cmd,
+            None,
+            Duration::from_secs(12),
+            Arc::new(AtomicBool::new(false)),
+            4096,
+            0,
+            None,
+        )?;
+    }
+    match std::fs::read_to_string(&file) {
+        Ok(text) => parse_keys(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(e.into()),
+    }
+}
 /// The keys that `files` (OpenSSH known_hosts files) record for `name`, as OpenSSH files it:
 /// the HostKeyAlias, the address, or "[address]:port" off port 22.
 fn find(name: &str, files: &[std::path::PathBuf]) -> Result<Vec<HostKey>> {
     let mut text = String::new();
     for file in files.iter().filter(|f| f.is_file()) {
-        let mut cmd = Command::new("ssh-keygen");
+        let mut cmd = Command::new(crate::platform::openssh("ssh-keygen"));
         cmd.arg("-F").arg(name).arg("-f").arg(file);
         let r = process::run(
             cmd,
@@ -190,14 +254,11 @@ pub fn list(store: &Store, id: uuid::Uuid) -> Result<Vec<HostKey>> {
 }
 fn save(store: &Store, id: uuid::Uuid, keys: &[HostKey], replace: bool) -> Result<()> {
     use fs2::FileExt;
-    use std::os::unix::fs::OpenOptionsExt;
-    let lock = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .mode(0o600)
-        .open(store.root().join("trust.lock"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let lock = options.open(store.root().join("trust.lock"))?;
     lock.lock_exclusive()?;
     let existing = list(store, id)?;
     error::require(

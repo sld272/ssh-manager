@@ -33,8 +33,24 @@ fn local_path(path: &Path) -> Result<PathBuf> {
     } else {
         std::env::current_dir()?.join(path)
     };
-    model::validate_absolute_path(&p.to_string_lossy())?;
+    model::validate_local_path(&p.to_string_lossy())?;
     Ok(p)
+}
+/// The permission bits a new remote file gets from its local source. Windows keeps only a read-only flag.
+fn local_mode(metadata: &std::fs::Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o777
+    }
+    #[cfg(not(unix))]
+    {
+        if metadata.permissions().readonly() {
+            0o444
+        } else {
+            0o644
+        }
+    }
 }
 fn upload_tree(source: &Path, target: &str, lines: &mut Vec<String>) -> Result<()> {
     let mut entries = std::fs::read_dir(source)?.collect::<std::io::Result<Vec<_>>>()?;
@@ -45,7 +61,7 @@ fn upload_tree(source: &Path, target: &str, lines: &mut Vec<String>) -> Result<(
             .into_string()
             .map_err(|_| Error::new("invalid_path", "文件名需要使用 UTF-8 编码"))?;
         let path = entry.path();
-        model::validate_absolute_path(&path.to_string_lossy())?;
+        model::validate_local_path(&path.to_string_lossy())?;
         let remote = format!("{}/{}", target.trim_end_matches('/'), name);
         let metadata = entry.file_type()?;
         // A symlink such as dist/private -> ~/.ssh must not recursively upload files outside the selected directory.
@@ -65,7 +81,7 @@ fn upload_tree(source: &Path, target: &str, lines: &mut Vec<String>) -> Result<(
             )?;
             lines.push(format!(
                 "put {} {}",
-                sftp_quote(&path.to_string_lossy()),
+                sftp_quote(&platform::ssh_path(&path)),
                 sftp_quote(&remote)
             ));
         }
@@ -145,10 +161,7 @@ impl OpenSsh<'_> {
         options: &ExecutionOptions,
     ) -> Result<OperationResult> {
         use sha2::{Digest, Sha256};
-        use std::{
-            io::{Seek, SeekFrom},
-            os::unix::fs::PermissionsExt,
-        };
+        use std::io::{Seek, SeekFrom};
         let mut file = std::fs::File::open(source)?;
         let mut hasher = Sha256::new();
         let bytes = std::io::copy(&mut file, &mut hasher)?;
@@ -190,7 +203,7 @@ mv -f "$tmp" "$dest" || {{ rm -f "$tmp"; exit 4; }}
 "#,
             dest = ssh::shell_quote(destination),
             token = Uuid::new_v4().simple(),
-            mode = metadata.permissions().mode() & 0o777,
+            mode = local_mode(metadata),
         );
         let receipt = TransferReceipt {
             source: source.to_string_lossy().into(),
@@ -264,11 +277,12 @@ mv -f "$tmp" "$dest" || {{ rm -f "$tmp"; exit 4; }}
         let parent = destination
             .parent()
             .ok_or_else(|| Error::new("invalid_path", "下载目录无效"))?;
-        let staging = tempfile::NamedTempFile::new_in(parent)?;
+        // Only the path is kept: Windows does not let sftp open a file this process still holds open.
+        let staging = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
         let lines = vec![format!(
             "get {} {}",
             sftp_quote(source),
-            sftp_quote(&staging.path().to_string_lossy())
+            sftp_quote(&platform::ssh_path(&staging))
         )];
         let mut result = self.transfer(
             host,

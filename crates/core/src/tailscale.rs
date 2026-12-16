@@ -4,7 +4,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::PathBuf,
     process::Command,
     sync::{Arc, atomic::AtomicBool},
     time::Duration,
@@ -41,16 +41,24 @@ struct Peer {
 }
 
 /// An app opened from Finder gets launchd's PATH (/usr/bin:/bin:/usr/sbin:/sbin), which holds neither the
-/// Mac app's command-line tool nor Homebrew's; Linux packages install into /usr/bin.
-fn program() -> &'static str {
-    [
-        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-        "/opt/homebrew/bin/tailscale",
-        "/usr/local/bin/tailscale",
-    ]
-    .into_iter()
-    .find(|p| Path::new(p).is_file())
-    .unwrap_or("tailscale")
+/// Mac app's command-line tool nor Homebrew's; Linux packages install into /usr/bin. The Windows installer
+/// puts tailscale.exe in Program Files.
+fn program() -> PathBuf {
+    let mut places = vec![
+        PathBuf::from("/Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+        PathBuf::from("/opt/homebrew/bin/tailscale"),
+        PathBuf::from("/usr/local/bin/tailscale"),
+    ];
+    if let Some(dir) = std::env::var_os("ProgramFiles").filter(|_| cfg!(windows)) {
+        places.insert(
+            0,
+            PathBuf::from(dir).join("Tailscale").join("tailscale.exe"),
+        );
+    }
+    places
+        .into_iter()
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("tailscale"))
 }
 
 pub fn preview(selected: &[String]) -> Result<ImportPlan> {
@@ -73,8 +81,7 @@ pub fn preview(selected: &[String]) -> Result<ImportPlan> {
         "tailscale_unavailable",
         "无法读取 Tailscale 设备列表，请确认 Tailscale 已打开",
     )?;
-    let user =
-        std::env::var("USER").map_err(|_| Error::new("user_unavailable", "无法确定当前用户名"))?;
+    let user = platform::user()?;
     plan(&String::from_utf8_lossy(&r.stdout.bytes), &user, selected)
 }
 

@@ -5,6 +5,29 @@ use std::{
     time::Duration,
 };
 
+/// A POSIX shell for the scripted processes below. Windows has none of its own; Git for Windows brings one,
+/// found from git's own location because its bin directory is often not on the PATH.
+fn sh() -> std::process::Command {
+    #[cfg(windows)]
+    if let Some(shell) = std::process::Command::new("git")
+        .arg("--exec-path")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .and_then(|exec| {
+            // ".../Git/mingw64/libexec/git-core" -> ".../Git/bin/sh.exe"
+            let root = std::path::Path::new(exec.trim())
+                .ancestors()
+                .nth(3)?
+                .to_owned();
+            Some(root.join("bin").join("sh.exe")).filter(|p| p.is_file())
+        })
+    {
+        return std::process::Command::new(shell);
+    }
+    std::process::Command::new("sh")
+}
+
 #[test]
 fn identity_survives_rename_and_export_drops_bindings() {
     let dir = tempfile::tempdir().unwrap();
@@ -188,7 +211,7 @@ fn static_import_preserves_defaults_multivalue_keys_and_jump_dependencies() {
 }
 #[test]
 fn output_capture_drains_after_limit_and_detects_completion() {
-    let mut cmd = std::process::Command::new("sh");
+    let mut cmd = sh();
     cmd.args(["-c","printf '\\036test:start\\037' >&2; head -c 100000 /dev/zero; printf '\\036test:exit:255\\037' >&2; exit 255"]);
     let result = process::run(
         cmd,
@@ -208,7 +231,7 @@ fn output_capture_drains_after_limit_and_detects_completion() {
 #[test]
 fn output_capture_keeps_the_end_of_a_long_stream() {
     let run = |script: &str| {
-        let mut cmd = std::process::Command::new("sh");
+        let mut cmd = sh();
         cmd.args(["-c", script]);
         process::run(
             cmd,
@@ -233,7 +256,7 @@ fn output_capture_keeps_the_end_of_a_long_stream() {
 }
 #[test]
 fn exec_stdin_reaches_the_command() {
-    let mut cmd = std::process::Command::new("sh");
+    let mut cmd = sh();
     cmd.args(["-c", "cat"]);
     let result = process::run(
         cmd,
@@ -322,7 +345,7 @@ fn history_filters_by_status_and_time() {
 }
 #[test]
 fn timeouts_kill_local_descendants_and_release_pipes() {
-    let mut cmd = std::process::Command::new("sh");
+    let mut cmd = sh();
     cmd.args(["-c", "sleep 10 & wait"]);
     let start = std::time::Instant::now();
     let result = process::run(
@@ -337,6 +360,74 @@ fn timeouts_kill_local_descendants_and_release_pipes() {
     .unwrap();
     assert_eq!(result.termination.as_deref(), Some("timeout"));
     assert!(start.elapsed() < Duration::from_secs(2));
+}
+#[cfg(windows)]
+#[test]
+fn a_background_process_holding_the_pipes_ends_with_the_operation() {
+    // "start /b" leaves ping running with cmd's stdout after cmd itself has exited.
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/c", "start /b ping -n 30 127.0.0.1"]);
+    let start = std::time::Instant::now();
+    let result = process::run(
+        cmd,
+        None,
+        Duration::from_secs(20),
+        Arc::new(AtomicBool::new(false)),
+        32,
+        0,
+        None,
+    )
+    .unwrap();
+    assert_eq!(result.code, Some(0));
+    assert!(result.termination.is_none());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+#[cfg(windows)]
+#[test]
+fn windows_paths_and_agent_pipes_are_local_paths() {
+    for path in [
+        r"C:\Users\me\.ssh\id_ed25519",
+        "C:/Users/me/.ssh/id_ed25519",
+        r"\\.\pipe\openssh-ssh-agent",
+        "/Users/me/.ssh/id_ed25519",
+    ] {
+        model::validate_local_path(path).unwrap();
+    }
+    for path in [r"relative\id", "C:relative", "C:\\keys\nid"] {
+        assert!(model::validate_local_path(path).is_err(), "{path}");
+    }
+    assert!(!platform::agent_available(
+        r"\\.\pipe\ssh-manager-no-such-agent"
+    ));
+    // Any pipe that exists stands in for an agent; it is found without being opened.
+    let pipe = std::fs::read_dir(r"\\.\pipe\")
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .find(|name| !name.contains(['/', '\\']))
+        .expect("Windows always has named pipes");
+    assert!(platform::agent_available(&format!(r"\\.\pipe\{pipe}")));
+    assert!(platform::agent_available(&format!("//./pipe/{pipe}")));
+    assert_eq!(
+        platform::ssh_path(std::path::Path::new(r"C:\Users\me\config")),
+        "C:/Users/me/config"
+    );
+}
+#[cfg(windows)]
+#[test]
+fn private_directories_admit_only_this_account() {
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("data");
+    platform::private_dir(&dir).unwrap();
+    let out = std::process::Command::new("icacls")
+        .arg(&dir)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    // One line per entry: this account, SYSTEM and Administrators, none inherited.
+    let entries = text.lines().filter(|l| l.contains(":(")).count();
+    assert_eq!(entries, 3, "{text}");
+    assert!(!text.contains("(I)"), "{text}");
 }
 
 #[test]
