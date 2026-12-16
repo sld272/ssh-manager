@@ -1,3 +1,5 @@
+// A release build is a window application on Windows, so starting it opens no console as well.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod commands;
 #[cfg(target_os = "macos")]
 mod traffic_lights;
@@ -16,6 +18,8 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = app;
             #[cfg(target_os = "macos")]
             {
                 use tauri::Manager;

@@ -7,9 +7,21 @@ export function setLanguage(setting) {
 }
 export const language = () => current;
 
+// The text names what macOS calls things; on Windows these say what Windows calls them.
+export const windows = navigator.userAgent.includes('Windows');
+const WINDOWS = {
+  '保存在系统钥匙串中': '保存在 Windows 凭据管理器中',
+  '就是解锁这个密钥文件时输入的密码。保存在系统钥匙串中，agent 能用它连接，但看不到它。': '就是解锁这个密钥文件时输入的密码。保存在 Windows 凭据管理器中，agent 能用它连接，但看不到它。',
+  '保存在系统钥匙串中。agent 可以用它登录，但看不到它。': '保存在 Windows 凭据管理器中。agent 可以用它登录，但看不到它。',
+  '在访达中显示': '在资源管理器中显示',
+};
+// Chinese says 本机 on both systems; English names the machine.
+const EN_WINDOWS = { '本机': 'This PC', '本机环境': 'This PC' };
+
 // English plurals use {n|one|many}, e.g. "{n} {n|host|hosts}".
 export function t(text, params) {
-  let out = current === 'en' ? (EN[text] ?? text) : text;
+  if (windows) text = WINDOWS[text] ?? text;
+  let out = current === 'en' ? ((windows && EN_WINDOWS[text]) || (EN[text] ?? text)) : text;
   if (params) {
     out = out.replace(/\{(\w+)\|([^|}]*)\|([^}]*)\}/g, (_, key, one, many) => (Number(params[key]) === 1 ? one : many));
     out = out.replace(/\{(\w+)\}/g, (_, key) => String(params[key] ?? ''));
@@ -119,6 +131,10 @@ const EN = {
   '密码 · 已保存': 'Password · saved',
   '密码 · 尚未保存': 'Password · not saved',
   '保存在系统钥匙串中': 'Kept in the system keychain',
+  '保存在 Windows 凭据管理器中': 'Kept in Windows Credential Manager',
+  '就是解锁这个密钥文件时输入的密码。保存在 Windows 凭据管理器中，agent 能用它连接，但看不到它。': 'The password you type to unlock this key file. Kept in Windows Credential Manager; agents can connect with it but never see it.',
+  '保存在 Windows 凭据管理器中。agent 可以用它登录，但看不到它。': 'Kept in Windows Credential Manager. Agents can log in with it but never see it.',
+  '在资源管理器中显示': 'Show in File Explorer',
   '更换密码': 'Change password',
   '保存密码': 'Save password',
   '密钥 · 已保存密钥密码': 'Key · key password saved',

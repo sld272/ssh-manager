@@ -5,7 +5,7 @@ import {
 } from './dialogs.js';
 import { h, icon, replace, toast } from './dom.js';
 import { emptyHostsView, hostsView } from './hosts.js';
-import { setLanguage, t } from './i18n.js';
+import { setLanguage, t, windows } from './i18n.js';
 import { importView } from './import.js';
 import { environmentReady, settingsView } from './settings.js';
 
@@ -354,6 +354,8 @@ setInterval(async () => {
 }, 10000);
 window.addEventListener('focus', () => { if (idle()) refresh(); probe(); });
 
+// The two systems lay out the title bar and controls differently; styles.css keys on this.
+document.documentElement.dataset.platform = windows ? 'windows' : 'mac';
 applyTheme(cachedTheme());
 await loadSettings();
 await refresh();

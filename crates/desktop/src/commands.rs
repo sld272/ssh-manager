@@ -27,11 +27,12 @@ fn store() -> Result<Store> {
 fn credential_helper() -> Result<PathBuf> {
     // A development build in target/ sits next to a freshly built helper that the keychain has never
     // granted; the installed helper is the one that holds the passwords the CLI saved.
-    let installed = importer::home()?.join(".local/bin/ssh-manager-credentials");
+    let name = platform::exe("ssh-manager-credentials");
+    let installed = platform::install_dir()?.join(&name);
     if installed.is_file() {
         return Ok(installed);
     }
-    Ok(std::env::current_exe()?.with_file_name("ssh-manager-credentials"))
+    Ok(std::env::current_exe()?.with_file_name(name))
 }
 fn system_credentials() -> Result<SystemCredentials> {
     Ok(SystemCredentials {
@@ -79,8 +80,11 @@ fn ssh_version() -> Option<String> {
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
     VERSION
         .get_or_init(|| {
-            // "OpenSSH_9.9p2, LibreSSL 3.3.6" is printed on stderr.
-            let out = std::process::Command::new("ssh").arg("-V").output().ok()?;
+            // "OpenSSH_9.9p2, LibreSSL 3.3.6" is printed on stderr; Windows prints "OpenSSH_for_Windows_9.5p2, ...".
+            let out = platform::background(platform::openssh("ssh"))
+                .arg("-V")
+                .output()
+                .ok()?;
             let text = String::from_utf8_lossy(&out.stderr);
             let first = text.split([',', ' ']).next()?.replace('_', " ");
             first.starts_with("OpenSSH").then_some(first)
@@ -355,7 +359,7 @@ impl Default for Settings {
         Self {
             language: "system".into(),
             theme: "system".into(),
-            terminal: "terminal".into(),
+            terminal: SYSTEM_TERMINAL.into(),
         }
     }
 }
@@ -370,13 +374,24 @@ fn load_settings() -> Result<Settings> {
     }
 }
 
+/// The id of the terminal that comes with the system; the window labels it as such.
+const SYSTEM_TERMINAL: &str = "terminal";
 /// Terminals that can run the connect script: id, name and app bundle name.
+#[cfg(not(windows))]
 const TERMINALS: &[(&str, &str, &str)] = &[
-    ("terminal", "Terminal", "Terminal.app"),
+    (SYSTEM_TERMINAL, "Terminal", "Terminal.app"),
     ("ghostty", "Ghostty", "Ghostty.app"),
     ("iterm", "iTerm", "iTerm.app"),
 ];
+/// The console opens in whatever Windows is set to use, which on Windows 11 is usually Windows Terminal;
+/// the second entry asks for Windows Terminal by name.
+#[cfg(windows)]
+const TERMINALS: &[(&str, &str, &str)] = &[
+    (SYSTEM_TERMINAL, "Console", "cmd.exe"),
+    ("wt", "Windows Terminal", "wt.exe"),
+];
 /// Where the terminal is installed: Terminal ships with macOS, others go to /Applications or ~/Applications.
+#[cfg(not(windows))]
 fn terminal_app(id: &str) -> Result<Option<PathBuf>> {
     let Some((_, _, bundle)) = TERMINALS.iter().find(|(t, ..)| *t == id) else {
         return Ok(None);
@@ -388,11 +403,27 @@ fn terminal_app(id: &str) -> Result<Option<PathBuf>> {
     ];
     Ok(places.iter().map(|p| p.join(bundle)).find(|p| p.exists()))
 }
+/// cmd.exe ships with Windows; Windows Terminal installs an alias for wt.exe in WindowsApps.
+#[cfg(windows)]
+fn terminal_app(id: &str) -> Result<Option<PathBuf>> {
+    let Some((_, _, program)) = TERMINALS.iter().find(|(t, ..)| *t == id) else {
+        return Ok(None);
+    };
+    let place = if id == SYSTEM_TERMINAL {
+        std::env::var_os("SystemRoot").map(|p| PathBuf::from(p).join("System32"))
+    } else {
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Microsoft\\WindowsApps"))
+    };
+    // The alias is a reparse point that only CreateProcess follows, so look at the link itself.
+    Ok(place
+        .map(|p| p.join(program))
+        .filter(|p| std::fs::symlink_metadata(p).is_ok()))
+}
 /// The saved terminal, or the system Terminal once the saved one is uninstalled.
 fn current_terminal(settings: &Settings) -> Result<String> {
     Ok(match terminal_app(&settings.terminal)? {
         Some(_) => settings.terminal.clone(),
-        None => "terminal".into(),
+        None => SYSTEM_TERMINAL.into(),
     })
 }
 #[derive(Serialize)]
@@ -415,7 +446,7 @@ pub struct SettingsView {
     environment: Environment,
 }
 fn installed_command() -> Result<Option<PathBuf>> {
-    let command = importer::home()?.join(".local/bin/ssh-manager");
+    let command = platform::install_dir()?.join(platform::exe("ssh-manager"));
     Ok(command.is_file().then_some(command))
 }
 
@@ -464,7 +495,9 @@ pub async fn settings_set(settings: Settings) -> Result<Settings> {
 #[tauri::command]
 pub async fn reveal_data_dir() -> Result<()> {
     blocking(|| {
-        std::process::Command::new("open")
+        let browser = if cfg!(windows) { "explorer" } else { "open" };
+        // Explorer reports 1 even when it opened the folder, so the status says nothing.
+        std::process::Command::new(browser)
             .arg(Store::default_root()?)
             .status()?;
         Ok(())
@@ -486,32 +519,79 @@ pub async fn open_terminal(host: String) -> Result<()> {
         })?;
         let terminal = current_terminal(&load_settings()?)?;
         let app = terminal_app(&terminal)?.expect("current_terminal returns an installed terminal");
-        // Terminal and iTerm run a .command file directly; the script removes itself before connecting.
-        let script = tempfile::Builder::new()
-            .prefix("ssh-manager-")
-            .suffix(".command")
-            .tempfile()?;
-        let (mut file, path) = script.keep().map_err(|e| Error::from(e.error))?;
-        use std::{io::Write, os::unix::fs::PermissionsExt};
-        writeln!(
-            file,
-            "#!/bin/sh\nrm -f -- \"$0\"\nexec {} connect {}",
-            ssh::shell_quote(&command.to_string_lossy()),
-            h.id
-        )?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
-        drop(file);
-        let mut open = std::process::Command::new("open");
-        if terminal == "ghostty" {
-            open.arg("-na").arg(&app).args(["--args", "-e"]).arg(&path);
-        } else {
-            open.arg("-a").arg(&app).arg(&path);
-        }
-        let status = open.status()?;
-        error::require(status.success(), "terminal_failed", "无法打开终端")?;
-        Ok(())
+        launch(&terminal, &app, &command, h.id)
     })
     .await
+}
+#[cfg(not(windows))]
+fn launch(
+    terminal: &str,
+    app: &std::path::Path,
+    command: &std::path::Path,
+    host: uuid::Uuid,
+) -> Result<()> {
+    // Terminal and iTerm run a .command file directly; the script removes itself before connecting.
+    let script = tempfile::Builder::new()
+        .prefix("ssh-manager-")
+        .suffix(".command")
+        .tempfile()?;
+    let (mut file, path) = script.keep().map_err(|e| Error::from(e.error))?;
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    writeln!(
+        file,
+        "#!/bin/sh\nrm -f -- \"$0\"\nexec {} connect {}",
+        ssh::shell_quote(&command.to_string_lossy()),
+        host
+    )?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o700))?;
+    drop(file);
+    let mut open = std::process::Command::new("open");
+    if terminal == "ghostty" {
+        open.arg("-na").arg(app).args(["--args", "-e"]).arg(&path);
+    } else {
+        open.arg("-a").arg(app).arg(&path);
+    }
+    let status = open.status()?;
+    error::require(status.success(), "terminal_failed", "无法打开终端")?;
+    Ok(())
+}
+/// Runs a batch file in a new console, so no path is quoted twice on its way through wt.exe and cmd.exe.
+/// The file lives in the space-free temporary directory, reads as UTF-8 whatever the account is called,
+/// keeps the window open when connecting fails, and removes itself at the end.
+#[cfg(windows)]
+fn launch(
+    terminal: &str,
+    app: &std::path::Path,
+    command: &std::path::Path,
+    host: uuid::Uuid,
+) -> Result<()> {
+    use std::{io::Write, os::windows::process::CommandExt};
+    let script = tempfile::Builder::new()
+        .prefix("ssh-manager-")
+        .suffix(".cmd")
+        .tempfile_in(platform::temp_root())?;
+    let (mut file, path) = script.keep().map_err(|e| Error::from(e.error))?;
+    write!(
+        file,
+        "@echo off\r\nchcp 65001 >nul\r\n\"{}\" connect {}\r\nif errorlevel 1 pause\r\n(goto) 2>nul & del \"%~f0\"\r\n",
+        command.display(),
+        host
+    )?;
+    drop(file);
+    let mut open = if terminal == SYSTEM_TERMINAL {
+        let mut open = std::process::Command::new(app);
+        open.arg("/c").arg(&path);
+        open.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE);
+        open
+    } else {
+        let mut open = std::process::Command::new(app);
+        open.args(["new-tab", "--title", "ssh-manager", "cmd.exe", "/c"])
+            .arg(&path);
+        open
+    };
+    open.spawn()
+        .map_err(|_| Error::new("terminal_failed", "无法打开终端"))?;
+    Ok(())
 }
 
 /// Opens a Finder panel in ~/.ssh, where private keys usually live; None when the person cancels.
@@ -539,17 +619,24 @@ pub struct KeyAgent {
 }
 
 /// Agents that hold keys on this Mac: the system ssh-agent, and 1Password or Secretive when their agent is on.
+/// On Windows the system agent is the ssh-agent service's pipe, which 1Password also serves when its agent is on.
 #[tauri::command]
 pub async fn key_agents() -> Result<Vec<KeyAgent>> {
     blocking(|| {
-        let home = importer::home()?;
         let mut agents = vec![];
-        if std::env::var_os("SSH_AUTH_SOCK").is_some_and(|p| std::path::Path::new(&p).exists()) {
+        let system = std::env::var_os("SSH_AUTH_SOCK")
+            .map(|p| p.to_string_lossy().into_owned())
+            .or_else(|| cfg!(windows).then(|| platform::WINDOWS_AGENT_PIPE.into()));
+        if system.is_some_and(|p| platform::agent_available(&p)) {
             agents.push(KeyAgent {
                 socket: None,
                 name: "ssh-agent",
             });
         }
+        if cfg!(windows) {
+            return Ok(agents);
+        }
+        let home = importer::home()?;
         for (name, path) in [
             (
                 "1Password",

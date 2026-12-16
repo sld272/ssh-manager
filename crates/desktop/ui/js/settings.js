@@ -1,12 +1,12 @@
 import { h, icon, screen, toast } from './dom.js';
-import { language, t } from './i18n.js';
+import { language, t, windows } from './i18n.js';
 
 const SKILL = 'https://github.com/sld272/ssh-manager/blob/main/skills/ssh-manager/SKILL.md';
 
 // Each AI tool registers MCP servers its own way, so the prompt states what to register and leaves the how to the tool.
 function agentPrompt(command) {
   return language() === 'en'
-    ? `Add ssh-manager as one of your MCP servers so you can use the SSH hosts I keep on this Mac.
+    ? `Add ssh-manager as one of your MCP servers so you can use the SSH hosts I keep on this ${windows ? 'PC' : 'Mac'}.
 
 - Name: ssh-manager
 - Transport: stdio (a local process; it opens no network port)
@@ -16,7 +16,7 @@ function agentPrompt(command) {
 Add it the way you support, for the current user rather than one project: your own \`mcp add\` command or your MCP config file. Do not change anything unrelated to ssh-manager. Tell me if I need to restart you for it to take effect.
 
 Once it is added, call host_list to confirm you can see my hosts. How to use it: ${SKILL}`
-    : `请把 ssh-manager 添加为你的 MCP 服务器，这样你就能使用我在这台 Mac 上保存的 SSH 主机。
+    : `请把 ssh-manager 添加为你的 MCP 服务器，这样你就能使用我在这台${windows ? '电脑' : ' Mac '}上保存的 SSH 主机。
 
 - 名称：ssh-manager
 - 传输方式：stdio（本地进程，不开放网络端口）
@@ -84,7 +84,7 @@ export function settingsView(state, actions) {
         row(t('命令行工具'), env.command ? h('span', { class: 'mono small muted ellipsis', style: 'max-width: 280px' }, env.command) : status(false, t('未安装'))),
         row(t('数据目录'),
           h('button', { type: 'button', class: 'btn btn-sm', onclick: () => actions.revealDataDir() }, icon('folder', 13), t('在访达中显示')),
-          h('span', { class: 'mono small muted ellipsis', title: env.data_dir }, env.data_dir.replace(/^\/Users\/[^/]+/, '~')))),
+          h('span', { class: 'mono small muted ellipsis', title: env.data_dir }, env.data_dir.replace(/^(\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/, '~')))),
       group(t('关于'),
         row(t('版本'), h('span', { class: 'small muted' }, `ssh-manager ${env.version}`))))),
   });
